@@ -5,16 +5,18 @@
 <p align="center">
   <a href="README.en.md">English</a> ·
   <a href="#quickstart">快速开始</a> ·
-  <a href="docs/stack.md">性能实测</a> ·
+  <a href="docs/v05.md">性能实测</a> ·
   <a href="docs/guide.md">开发指南</a> ·
   <a href="https://raw.githubusercontent.com/lllllllama/SkyGen/main/media/skygen.mp4">下载 MP4</a>
 </p>
 
 **用一份抓放技能，在不同布局里并行生成机器人示教。** SkyGen 先用物理仿真验证抓取、搬运和释放，再为合格轨迹按需生成 RGB 图像和动作标签。
 
+**[v0.5 实测](docs/v05.md)**　四卡约 23 秒生成 **131,072 条状态轨迹**。同卡状态吞吐提升 **1.67–1.75 倍**，含单视角 RGB 的 8 条示教小测加速 **5.79 倍**。
+
 [![SkyGen 实时录制。左侧回放夹爪叠块，右侧显示通过校验的轨迹数和串并行对照曲线](media/skygen.gif)](https://raw.githubusercontent.com/lllllllama/SkyGen/main/media/skygen.mp4)
 
-<p align="center"><strong>9.35 秒　·　2,304 条合格轨迹　·　495,360 个控制步</strong></p>
+<p align="center"><strong>v0.3 CPU 演示　·　9.35 秒　·　2,304 条合格轨迹　·　495,360 个控制步</strong></p>
 
 演示使用 24 个 CPU 线程，边生成边录制。右侧按真实时间统计通过检查、去重并写盘读回的轨迹，左侧按仿真时间回放样本。[查看每批完成时间](docs/bench/recording.json)
 
@@ -37,6 +39,16 @@ python -m skygen.generate --episodes 96 --workers 8 --compare --out runs/first
 | `runs/first/parallel/*.npz` | 读取每条轨迹的时间戳、状态、速度、控制指令和动作标签 |
 | `runs/first/serial/*.npz` | 对照相同布局下的串行结果 |
 | `runs/first/report.json` | 检查拒收原因、耗时、内容哈希和加速比 |
+
+### 用 v0.5 连续生成、抽查和批量导出
+
+下面的 CPU 示例复用环境池，先生成 4 批，再用保存的指令独立重放抽样轨迹。最后一条命令需要 OpenGL。单卡与多卡用法见[分片采集](docs/v05.md#复现)。
+
+~~~bash
+python -m skygen.stream --workers 4 --batch 48 --batches 4 --out runs/pool
+python -m skygen.replay runs/pool
+python -m skygen.frames runs/pool --limit 8 --workers 4 --out runs/images
+~~~
 
 <details>
 <summary><strong>导出第一条轨迹的 RGB、语言指令和动作标签</strong></summary>
@@ -65,20 +77,17 @@ python -m skygen plan --task stack_blocks
 
 ## 实测速度
 
-以下测试采用同一个 MuJoCo 叠块场景，每批实验包含 2,304 个布局。计时覆盖物理、质检、写盘和读回。全量 RGB 渲染单独执行。
+| 实验 | v0.3 | v0.5 | 提升 |
+|---|---:|---:|---:|
+| [同卡，8,192 条状态轨迹](docs/bench/v05/paired.json) | 1,253–1,284 条/秒 | 2,148–2,190 条/秒 | **1.67–1.75×** |
+| [同机，8 条含 RGB 示教](docs/bench/v05/rgb.json) | 7.76 秒 | 1.34 秒 | **5.79×** |
 
-| CPU 运行方式 | 合格轨迹 / 秒 | 对照结果 |
-|---|---:|---|
-| 单线程 | 56.7–56.9 | [串行基线](docs/bench/stack-a.json) |
-| 24 线程，实时录制 | **246.5** | [单线程的 4.35 倍](docs/bench/recording.json) |
-| 24 线程，关闭录制 | **289.6–303.3** | [先串行 5.35 倍](docs/bench/stack-a.json) · [先并行 5.09 倍](docs/bench/stack-b.json) |
-| 24 个独立进程 | **327.1** | [本次最快的 CPU 配置](docs/bench/audit.json) |
+**四卡并发**　GPU 首过 125,665 条，CPU 补跑通过 5,407 条。程序首启到末停为 17.85 秒，作业级约 23 秒。按作业时间算，每秒约 5,699 条，相对早期笔记本 CPU 单线程约 **100×**，相对 24 线程约 **19×**。这是跨硬件的状态产量对比，不含全量 RGB 渲染。
 
-**重放验证**　从初始状态连续执行保存的指令，2,304 条轨迹全部再次通过。物块最大位置偏差小于 0.253 mm，最大角度偏差小于 0.267°。
+**质量与成本**　[分层抽样重放](docs/bench/v05/replay.json)的 320 条轨迹均再次通过。RGB 对照中非图像数据一致，图像通道最大绝对差为 2/255，文件增大约 36%。[完整口径与复现命令](docs/v05.md) · [旧版基线和录制方法](docs/stack.md)
 
-**单卡与 CPU 补跑**　在另一组新布局上，MJWarp 直接通过 2,209 条，4 个 CPU 工作线程重新仿真其余 95 条并全部通过。合计耗时 **13.91 秒**，其中初始化后的生成和补跑用时 **2.46 秒**。[查看失败记录和计时范围](docs/stack.md#单卡并行与失败恢复)
+> 当前结果来自 MuJoCo 笛卡尔夹爪叠块。RoboDojo 双臂接口已用模拟回调测试。原生双臂吞吐、VLA 训练效果和同资源端到端 100 倍提速仍待验证。
 
-> 当前版本 v0.3 验证了笛卡尔夹爪在不同初始位置下的叠块任务。RoboDojo 双臂接口已用模拟回调测试。原生双臂吞吐、多视角 VLA 训练效果和端到端 100 倍提速仍待验证。
 
 ## 开发指南
 

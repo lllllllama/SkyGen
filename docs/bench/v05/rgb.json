@@ -1,0 +1,27 @@
+{
+  "baseline": {
+    "mode": "legacy",
+    "episodes": 8,
+    "seconds": 7.760703360894695,
+    "state_s": 0.22070758999325335,
+    "export_s": 7.539995770901442,
+    "bytes": 69443082
+  },
+  "candidate": {
+    "mode": "stream",
+    "episodes": 8,
+    "seconds": 1.341281731147319,
+    "state_s": 0.11054732510820031,
+    "export_s": 1.2307344060391188,
+    "bytes": 94320568,
+    "startup_s": 0.043083158088847995,
+    "render_s": 0.3515624050050974,
+    "writer_wait_s": 0.7782943616621196
+  },
+  "non_image_equal": true,
+  "max_channel_delta": 2,
+  "mean_channel_delta": 0.0003340802648578811,
+  "unequal_values": 132343,
+  "speedup": 5.786035238291262,
+  "export_speedup": 6.126419911479897
+}

@@ -1,0 +1,184 @@
+{
+  "backend": "warp",
+  "first": 498304,
+  "workers": 4,
+  "batch": 4096,
+  "batches": 8,
+  "rank": 3,
+  "shards": 4,
+  "started_ns": 542107270,
+  "ended_ns": 17849029413,
+  "layout_digest": "b6595740063bd45e5cd2c2ddbfb5ae0a957755e2563b976ec963558b2defe96a",
+  "skill": {
+    "steps": [
+      "locate",
+      "approach",
+      "grasp",
+      "verify_grasp",
+      "transfer",
+      "release",
+      "verify_release"
+    ],
+    "approach_mm": 100,
+    "max_retries": 1,
+    "arm": "auto"
+  },
+  "hz": 50,
+  "steps": 215,
+  "overlap": true,
+  "scene_sha256": "7e7aaba8384715b36b682b8ae3871dc9ca3249b132670c0ed204eb3434a9d7de",
+  "attempts": 32768,
+  "accepted": 32768,
+  "primary": 31410,
+  "startup_s": 6.027432574890554,
+  "total_s": 17.306918542832136,
+  "active_s": 11.279485967941582,
+  "eps": 1893.3468669713739,
+  "active_eps": 2905.0969249071113,
+  "events": [
+    {
+      "batch": 0,
+      "first": 498304,
+      "primary": 3908,
+      "recovered": 188,
+      "failures": {
+        "unstable": 188
+      },
+      "rejected": 0,
+      "files": [
+        "primary-00000.npz",
+        "recovery-00000.npz"
+      ],
+      "judge_s": 0.12740974593907595,
+      "recovery_s": 0.8147527051623911,
+      "io_check_s": 0.6246370398439467,
+      "simulation_s": 1.2118638979736716
+    },
+    {
+      "batch": 1,
+      "first": 502400,
+      "primary": 3913,
+      "recovered": 183,
+      "failures": {
+        "unstable": 183
+      },
+      "rejected": 0,
+      "files": [
+        "primary-00001.npz",
+        "recovery-00001.npz"
+      ],
+      "judge_s": 0.08968637092038989,
+      "recovery_s": 0.7871075700968504,
+      "io_check_s": 0.41410906286910176,
+      "simulation_s": 1.1050215498544276
+    },
+    {
+      "batch": 2,
+      "first": 506496,
+      "primary": 3940,
+      "recovered": 156,
+      "failures": {
+        "unstable": 156
+      },
+      "rejected": 0,
+      "files": [
+        "primary-00002.npz",
+        "recovery-00002.npz"
+      ],
+      "judge_s": 0.07736644893884659,
+      "recovery_s": 0.6708106370642781,
+      "io_check_s": 0.4199904219713062,
+      "simulation_s": 1.0962660370860249
+    },
+    {
+      "batch": 3,
+      "first": 510592,
+      "primary": 3954,
+      "recovered": 142,
+      "failures": {
+        "unstable": 142
+      },
+      "rejected": 0,
+      "files": [
+        "primary-00003.npz",
+        "recovery-00003.npz"
+      ],
+      "judge_s": 0.07648786203935742,
+      "recovery_s": 0.6150241391733289,
+      "io_check_s": 0.5132157008629292,
+      "simulation_s": 1.0949557810090482
+    },
+    {
+      "batch": 4,
+      "first": 514688,
+      "primary": 3909,
+      "recovered": 187,
+      "failures": {
+        "unstable": 187
+      },
+      "rejected": 0,
+      "files": [
+        "primary-00004.npz",
+        "recovery-00004.npz"
+      ],
+      "judge_s": 0.07360239699482918,
+      "recovery_s": 0.8034546468406916,
+      "io_check_s": 0.40396301611326635,
+      "simulation_s": 1.0935791661031544
+    },
+    {
+      "batch": 5,
+      "first": 518784,
+      "primary": 3941,
+      "recovered": 155,
+      "failures": {
+        "unstable": 155
+      },
+      "rejected": 0,
+      "files": [
+        "primary-00005.npz",
+        "recovery-00005.npz"
+      ],
+      "judge_s": 0.0736741148866713,
+      "recovery_s": 0.6286192790139467,
+      "io_check_s": 0.40026615117676556,
+      "simulation_s": 1.0922403910662979
+    },
+    {
+      "batch": 6,
+      "first": 522880,
+      "primary": 3918,
+      "recovered": 178,
+      "failures": {
+        "unstable": 178
+      },
+      "rejected": 0,
+      "files": [
+        "primary-00006.npz",
+        "recovery-00006.npz"
+      ],
+      "judge_s": 0.07418151199817657,
+      "recovery_s": 0.6350367120467126,
+      "io_check_s": 0.4077789569273591,
+      "simulation_s": 1.0940859948750585
+    },
+    {
+      "batch": 7,
+      "first": 526976,
+      "primary": 3927,
+      "recovered": 169,
+      "failures": {
+        "unstable": 169
+      },
+      "rejected": 0,
+      "files": [
+        "primary-00007.npz",
+        "recovery-00007.npz"
+      ],
+      "judge_s": 0.06892936700023711,
+      "recovery_s": 0.566834795055911,
+      "io_check_s": 0.42414604406803846,
+      "simulation_s": 1.092088574077934
+    }
+  ]
+}

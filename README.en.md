@@ -11,9 +11,11 @@
 
 **Run one pick-and-place skill across randomized layouts.** SkyGen simulates contact, checks that the gripper releases a stable stack, and saves verified trajectories. Render RGB frames only for the episodes you want.
 
+**[v0.5 results](docs/v05.md)** · Four GPUs and CPU recovery produced **131,072 state trajectories in about 23 seconds**. On the same GPU, throughput rose **1.67–1.75×**. A separate eight-episode RGB test ran **5.79×** faster.
+
 [![A gripper stacks a blue cube on an orange cube while a live chart tracks verified trajectories](media/skygen.gif)](https://raw.githubusercontent.com/lllllllama/SkyGen/main/media/skygen.mp4)
 
-<p align="center"><strong>2,304 verified episodes · 495,360 control steps · 9.35 seconds</strong></p>
+<p align="center"><strong>v0.3 CPU demo · 2,304 verified episodes · 495,360 control steps · 9.35 seconds</strong></p>
 
 The left panel replays selected samples in simulation time. The chart on the right counts episodes in wall-clock time after validation, deduplication, writing and readback. [See the recording log](docs/bench/recording.json).
 
@@ -36,6 +38,16 @@ Watch the accepted count and throughput in your terminal. The `--compare` flag r
 | `runs/first/serial/*.npz` | Matched reference trajectories |
 | `runs/first/report.json` | Rejections, timings, hashes and speedup |
 
+### Keep a pool alive across four batches
+
+Generate on CPU, replay a sample of commands, then export eight verified episodes with a persistent camera. The last command requires OpenGL. See the [GPU and sharding instructions](docs/v05.md#复现).
+
+~~~bash
+python -m skygen.stream --workers 4 --batch 48 --batches 4 --out runs/pool
+python -m skygen.replay runs/pool
+python -m skygen.frames runs/pool --limit 8 --workers 4 --out runs/images
+~~~
+
 ### Export one RGB episode
 
 With OpenGL available, run the following command from the repository root.
@@ -56,20 +68,17 @@ This prints the request locally. Only `--live` sends a potentially billable call
 
 ## Benchmarks
 
-Each CPU run covers the same 2,304 layouts and includes physics, verification, NPZ writes and cached readback. The measurements exclude full RGB export.
+| Workload | v0.3 | v0.5 | Speedup |
+|---|---:|---:|---:|
+| [Same GPU, 8,192 state episodes](docs/bench/v05/paired.json) | 1,253–1,284/s | 2,148–2,190/s | **1.67–1.75×** |
+| [Same machine, eight RGB episodes](docs/bench/v05/rgb.json) | 7.76 s | 1.34 s | **5.79×** |
 
-| CPU configuration | Verified episodes/s | Evidence |
-|---|---:|---|
-| One thread | 56.7–56.9 | [Reference](docs/bench/stack-a.json) |
-| 24 threads with live recording | **246.5** | [4.35× serial throughput](docs/bench/recording.json) |
-| 24 threads without recording | **289.6–303.3** | [Serial first, 5.35×](docs/bench/stack-a.json) · [Parallel first, 5.09×](docs/bench/stack-b.json) |
-| 24 independent processes | **327.1** | [Fastest CPU configuration tested](docs/bench/audit.json) |
+**Four independent GPU shards.** MJWarp passed 125,665 episodes on the first attempt. CPU workers recovered the other 5,407. The producer span was 17.85 seconds, with about 23 seconds from job start to exit. The latter works out to about 5,699 episodes/s, roughly **100×** the old single-thread laptop reference or **19×** its 24-thread rate. Hardware and workload size differ. These rates exclude full RGB export.
 
-**Replay.** All 2,304 episodes passed again when replayed continuously from the initial state using only saved commands. Maximum block pose deviations stayed below 0.253 mm and 0.267°.
+**Quality and trade-offs.** All 320 [sampled command replays](docs/bench/v05/replay.json) passed. In the RGB comparison all non-image data matched. The largest channel difference was 2/255 and storage grew by about 36%. [Reproduction details in Chinese](docs/v05.md) · [Earlier benchmarks](docs/stack.md)
 
-**Single GPU with CPU recovery.** On a fresh set of layouts, MJWarp accepted 2,209 episodes. Four CPU workers re-simulated the remaining 95 and all passed. The batch took **13.91 seconds** including initialization and **2.46 seconds** after initialization. [GPU measurements and failed runs](docs/stack.md#单卡并行与失败恢复).
+The fixture uses a Cartesian gripper and two cubes. Native RoboDojo throughput, downstream VLA quality and 100× end-to-end speedup on equal hardware remain unverified.
 
-Version 0.3 benchmarks a Cartesian gripper stacking two cubes in MuJoCo. The [dual-arm adapter](skygen/native.py) has been tested with simulated callbacks. Native RoboDojo throughput, downstream VLA performance and the 100× end-to-end target remain unverified.
 
 [Reproduce the demo](docs/stack.md#重现视频) · [Controller](skygen/stack.py) · [GPU runner](skygen/warp_batch.py) · [Replay audit](skygen/audit.py) · [Architecture guide in Chinese](docs/guide.md)
 
