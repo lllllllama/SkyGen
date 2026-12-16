@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<title>SkyGen</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#0f1c30"/><stop offset="1" stop-color="#08101d"/></linearGradient></defs>
+<rect width="512" height="512" rx="116" fill="url(#bg)"/>
+<circle cx="94.00" cy="94.00" r="6.50" fill="#52f2c1"/>
+<circle cx="148.00" cy="94.00" r="9.50" fill="#52f2c1"/>
+<circle cx="202.00" cy="94.00" r="6.00" fill="#1d2c43"/>
+<circle cx="256.00" cy="94.00" r="6.00" fill="#1d2c43"/>
+<circle cx="310.00" cy="94.00" r="6.00" fill="#1d2c43"/>
+<circle cx="364.00" cy="94.00" r="6.00" fill="#1d2c43"/>
+<circle cx="418.00" cy="94.00" r="6.00" fill="#1d2c43"/>
+<circle cx="94.00" cy="148.00" r="6.00" fill="#1d2c43"/>
+<circle cx="148.00" cy="148.00" r="6.00" fill="#1d2c43"/>
+<circle cx="202.00" cy="148.00" r="12.50" fill="#52f2c1"/>
+<circle cx="256.00" cy="148.00" r="6.00" fill="#1d2c43"/>
+<circle cx="310.00" cy="148.00" r="6.00" fill="#1d2c43"/>
+<circle cx="364.00" cy="148.00" r="6.00" fill="#1d2c43"/>
+<circle cx="418.00" cy="148.00" r="6.00" fill="#1d2c43"/>
+<circle cx="94.00" cy="202.00" r="6.00" fill="#1d2c43"/>
+<circle cx="148.00" cy="202.00" r="6.00" fill="#1d2c43"/>
+<circle cx="202.00" cy="202.00" r="6.00" fill="#1d2c43"/>
+<circle cx="256.00" cy="202.00" r="16.00" fill="#52f2c1"/>
+<circle cx="310.00" cy="202.00" r="6.00" fill="#1d2c43"/>
+<circle cx="364.00" cy="202.00" r="6.00" fill="#1d2c43"/>
+<circle cx="418.00" cy="202.00" r="6.00" fill="#1d2c43"/>
+<circle cx="94.00" cy="256.00" r="6.00" fill="#1d2c43"/>
+<circle cx="148.00" cy="256.00" r="6.00" fill="#1d2c43"/>
+<circle cx="202.00" cy="256.00" r="21.00" fill="#2f6bff"/>
+<circle cx="256.00" cy="256.00" r="21.00" fill="#2f6bff"/>
+<circle cx="310.00" cy="256.00" r="21.00" fill="#2f6bff"/>
+<circle cx="364.00" cy="256.00" r="6.00" fill="#1d2c43"/>
+<circle cx="418.00" cy="256.00" r="6.00" fill="#1d2c43"/>
+<circle cx="94.00" cy="310.00" r="6.00" fill="#1d2c43"/>
+<circle cx="148.00" cy="310.00" r="6.00" fill="#1d2c43"/>
+<circle cx="202.00" cy="310.00" r="21.00" fill="#2f6bff"/>
+<circle cx="256.00" cy="310.00" r="21.00" fill="#2f6bff"/>
+<circle cx="310.00" cy="310.00" r="21.00" fill="#2f6bff"/>
+<circle cx="364.00" cy="310.00" r="6.00" fill="#1d2c43"/>
+<circle cx="418.00" cy="310.00" r="6.00" fill="#1d2c43"/>
+<circle cx="94.00" cy="364.00" r="6.00" fill="#1d2c43"/>
+<circle cx="148.00" cy="364.00" r="6.00" fill="#1d2c43"/>
+<circle cx="202.00" cy="364.00" r="21.00" fill="#ff5a1f"/>
+<circle cx="256.00" cy="364.00" r="21.00" fill="#ff5a1f"/>
+<circle cx="310.00" cy="364.00" r="21.00" fill="#ff5a1f"/>
+<circle cx="364.00" cy="364.00" r="6.00" fill="#1d2c43"/>
+<circle cx="418.00" cy="364.00" r="6.00" fill="#1d2c43"/>
+<circle cx="94.00" cy="418.00" r="6.00" fill="#1d2c43"/>
+<circle cx="148.00" cy="418.00" r="6.00" fill="#1d2c43"/>
+<circle cx="202.00" cy="418.00" r="21.00" fill="#ff5a1f"/>
+<circle cx="256.00" cy="418.00" r="21.00" fill="#ff5a1f"/>
+<circle cx="310.00" cy="418.00" r="21.00" fill="#ff5a1f"/>
+<circle cx="364.00" cy="418.00" r="6.00" fill="#1d2c43"/>
+<circle cx="418.00" cy="418.00" r="6.00" fill="#1d2c43"/>
+</svg>
