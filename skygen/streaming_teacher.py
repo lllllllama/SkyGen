@@ -46,22 +46,46 @@ class StreamingTeacherConfig:
     contact_config: ContactCommitConfig = ContactCommitConfig(enabled=False)
 
 
-def strip_privileged_info(record: EpisodeRecord, *, privileged_key: str = "privileged_state") -> EpisodeRecord:
-    """Return a sanitized EpisodeRecord with all privileged teacher keys stripped.
+_PRIVILEGED_TOKENS = ("privileged", "object_pose", "gt_pose", "ground_truth", "sim_state")
+
+
+def _is_privileged_key(key: str, privileged_key: str) -> bool:
+    low = str(key).lower()
+    return key == privileged_key or any(tok in low for tok in _PRIVILEGED_TOKENS)
+
+
+def strip_privileged_info(
+    record: EpisodeRecord | Mapping[str, Any], *, privileged_key: str = "privileged_state"
+) -> EpisodeRecord | dict[str, Any]:
+    """Return a sanitized EpisodeRecord or dict with all privileged teacher keys stripped.
 
     Guarantees that datasets generated with a privileged analytical/IK teacher
     contain ONLY pure-vision observations, causal proprioception, and native
     verification metadata before persistence to disk.
     """
+    if isinstance(record, Mapping):
+        clean_dict: dict[str, Any] = {}
+        for k, v in record.items():
+            if _is_privileged_key(str(k), privileged_key):
+                continue
+            if isinstance(v, Mapping):
+                clean_dict[k] = {
+                    ik: iv for ik, iv in v.items() if not _is_privileged_key(str(ik), privileged_key)
+                }
+            else:
+                clean_dict[k] = v
+        clean_dict["teacher_privileged_stripped"] = True
+        return clean_dict
+
     clean_meta: dict[str, Any] = {}
     for k, v in (record.metadata or {}).items():
-        if k == privileged_key or "privileged" in str(k).lower():
+        if _is_privileged_key(str(k), privileged_key):
             continue
         if k == "final_info" and isinstance(v, Mapping):
             clean_meta[k] = {
                 ik: iv
                 for ik, iv in v.items()
-                if ik != privileged_key and "privileged" not in str(ik).lower()
+                if not _is_privileged_key(str(ik), privileged_key)
             }
         else:
             clean_meta[k] = v
