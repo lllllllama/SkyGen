@@ -1,1 +1,482 @@
 # SkyGen
+
+**持续观察、逐步判定、并行生成机器人示教，服务 VLA 训练。**
+
+*Streaming robot demonstration generation for vision-language-action policies.*
+
+SkyGen 的目标是让一个操作技能在一批新场景中可靠地工作。模型负责写技能、读失败案例和提出修订。仿真器每步执行、记录并判定，合格的轨迹进入训练集。遇到抓空、滑落或目标变化时，执行器可以在动作块结束前取消剩余动作。
+
+> **项目状态 · 设计稿 0.1 · 2026-12-16**
+>
+> 本页提供工程设计、公开源码对照和两个可运行的 Python 自检。自检覆盖消息时序与本机 HTTP 并发。尚未接通真实模型或 Isaac Lab，也没有实测的物理成功率、GPU 吞吐或 VLA 训练收益。下文的接口、模块名和目标均为规划。项目与 OpenAI、SkyRUA 及所列上游独立。
+
+[运行方式](#modes) · [流式闭环](#stream) · [技能生成](#expert) · [仿真并行](#sim) · [训练数据](#data) · [容量估算](#scale) · [生态](#ecosystem) · [实施顺序](#roadmap) · [可运行自检](#check) · [参考实现](#sources)
+
+<a id="modes"></a>
+## 1　哪些可以本地跑，哪些需要 API
+
+[Skydive 的公开介绍](https://openai.com/index/meet-skydive/)描述了桌面画面持续输入、动作执行期间仍能观察、用户随时打断的交互方式。可借鉴的是这些行为。当前核到的入口是 macOS 桌面应用，在[公开模型目录](https://developers.openai.com/api/docs/models/)中没有核到独立的 Skydive 推理接口或可下载权重。SkyGen 的采集服务不依赖这个产品。〔官方文档已核〕
+
+| 模式 | 生成与修订 | 运行时感知及判定 | 使用边界 |
+|---|---|---|---|
+| 纯本地，无生成模型 | 人写技能或载入冻结版本 | 场景状态、几何、局部视觉、规则 | 可以离线量产，最适合先量系统上限 |
+| 本地模型 | 本机或自管推理服务生成受限技能，候选可用 Qwen3-VL + vLLM | 小视觉模型持续跟踪，较大模型处理歧义片段 | 分别验证模型能力、内存和响应时延。普通开发机可先做协议和回放 |
+| 云端 API | 多图输入与结构化输出生成技能 | 仅处理调用方允许提交的片段或事件 | 限并发、限额、超时降级，保留离线运行路径 |
+| 混合模式，推荐首版 | 本地或 API 写技能，冻结版本后分发 | 仿真端执行快速判断，低置信度片段交给异步复核 | 外部服务中断时仍能执行已验证技能，无法判断的样本隔离 |
+| 桌面交互 | 用户在 SkyRUA 中让 Skydive 探索和修订 | 图像与操作界面用于调试 | 对接生成记录，批量生产不启动桌面会话 |
+
+**接口选型。** 本地模型先测试[多模态输入](https://docs.vllm.ai/en/latest/features/multimodal_inputs/)与[受约束的 JSON 输出](https://docs.vllm.ai/en/latest/features/structured_outputs/)，候选模型见 [Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct)。想验证持续会话，可单独测试 [MiniCPM-o 的双工协议](https://github.com/OpenBMB/MiniCPM-o-Demo/blob/main/docs/realtime-protocol-overview.md)。云端可用 [OpenAI 图像输入](https://developers.openai.com/api/docs/guides/images-vision/)和[结构化输出](https://developers.openai.com/api/docs/guides/structured-outputs/)处理任务定义与失败片段。[OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-conversations/)提供会话中的图像输入和工具调用，[Gemini Live](https://ai.google.dev/api/live)提供双向音视频会话。每个后端都要单独测采样、上下文累积、取消、并发和费用。流式返回文本本身不能证明模型持续看到了动作中的最新图像。〔官方文档已核〕
+
+<a id="stream"></a>
+## 2　持续感知与动作判定如何并行
+
+以叠块为例。夹爪合拢时，视觉跟踪目标有没有离开手指区域。抬升时，检查物块与抓取点的相对位姿是否稳定。若滑落，立即废弃搬运和放置命令，在当前位置采取阶段允许的保持或退让动作，重新定位。几百毫秒后回来的旧视觉判断不能让它继续搬运。
+
+~~~mermaid
+flowchart LR
+    S[仿真时钟] --> O[带时间戳的观测]
+    O --> F[本地逐步判断]
+    O --> V[持续视觉跟踪]
+    V --> C[跨环境批量复核]
+    V --> F
+    O --> P[技能状态机和下一动作块]
+    C --> A[按环境仲裁]
+    P --> A
+    F --> A
+    A --> E[每槽提交一个控制目标]
+    E --> S
+    E --> W[独立记录队列]
+    O --> W
+    W --> Q[终局检查和质量过滤]
+    Q --> D[训练数据分片]
+    Q --> R[失败与恢复片段]
+    R --> G[离线修订和验证]
+    G --> P
+~~~
+
+### 五条并行工作流
+
+| 工作流 | 首版调度建议 | 必须保证 |
+|---|---|---|
+| 物理与控制 | 参考 X5 的配置，物理 250 Hz、控制 25 Hz | 同一个仿真进程只有一处调用 `env.step`。频率是模拟时间 |
+| 视觉 | 训练相机按采样规范记录，跟踪器消费新帧，接触附近提高腕部关注度 | 记录相机真实采样步、渲染延迟和帧号。重复旧图不可冒充新帧 |
+| 逐步判定 | 每个控制步检查动作前置条件和上步效果，必要时在物理子步收集接触事件 | 本地判定可直接使动作块失效，不等待模型返回 |
+| 异步语义复核和续规划 | 准备下一动作块时并行处理当前动作。合并不同环境的短片，按截止时间组成小批 | 输入只含当时及之前的证据。排队过久主动过期，不能堵塞整个仿真批次 |
+| 记录和离线复核 | 按块拷贝、编码、质检，独立写盘 | 推理支路可合并过时的普通帧，正式记录支路不允许静默丢帧 |
+
+**持续判断需要三个时刻。** 动作前检查工作空间、关节和速度限制、目标版本、夹爪状态与规划可达性。动作中检查跟踪误差、夹爪实测开度、物体相对运动、碰撞和阶段进度。动作后检查是否完成目标、物体是否稳定、是否正确释放及是否满足任务的顺序和回位要求。最终成功由独立的任务判据给出。模型置信度用于提出复查或恢复建议。
+
+### 事件语义与仲裁
+
+每个环境保留独立观测环形缓冲、动作队列、状态机、请求序号和计划版本。一个批次里的第 3 个环境重置时，其他槽不清空。控制目标只有仿真主循环能提交。推理工作进程只返回候选。
+
+~~~text
+Observation  run_id, env_id, episode_id, sim_tick, capture_tick[], wall_ns,
+             state_ref, rgb_refs[], calibration_id, last_applied_action
+Proposal     episode_id, env_id, revision, request_id, observed_tick,
+             first_tick, expires_tick, prefix_hash, actions[H,D], expected_state
+Verdict      episode_id, revision, observed_tick, phase, reason,
+             confidence, evidence_refs[], recommended_response
+Transition   obs_t, requested_action_t, applied_target_t, obs_t+1,
+             phase, intervention, termination_reason, evaluator_version
+~~~
+
+1. **优先级**为终止或约束违反、局部异常恢复、有效新计划、队列中有效旧计划、阶段专用保持。活动槽缺动作时不能让主线程等 RPC。绝对关节控制下保持目标通常需要沿用最后一个有效目标，不能直接发全零向量。
+2. **接收时**核对局编号、计划版本和请求序号，同时检查模拟步与墙钟上的时效、动作范围、实际执行前缀和当前状态。仅在候选已对齐已执行前缀时接续有效后缀。接触模式变化时重新求解。不能简单丢掉已过期的前几项，再把余下的相对动作直接应用。
+3. **打断时**递增 `revision`、清掉未执行的后缀、记录触发证据并发起新请求。可以尝试取消在途推理，正确性由结果过滤保证。旧局、旧版本及重复包永远不能重新获得控制权。
+4. **减少误报**。硬约束立即生效。视觉低置信度结合第二视角、近几步趋势和实测状态判断，必要时短暂停留。为每个阶段设置最大等待步数和恢复次数，超出预算将该槽标为失败。无有效新帧时显式标记未知。
+5. **区分观察和干预**。初期让新判定器只写日志，比较误拦、漏检、发现延迟和可恢复比例。可靠后逐项启用有限动作。一个学习型评分器同时给出动作和自己的成功标签会引入自证偏差。
+
+### 发生滑落时的五个时刻
+
+下表是一段双环境的预期时序，展示一次干预怎样改变后续动作和训练标签。
+
+| 控制步 | 环境 A | 环境 B | 记录器 |
+|---|---|---|---|
+| 70 | 抬升，向视觉工作进程发送版本 4 的图像窗口 | 正在接近目标 | 保存当前观测、两臂指令和采样时刻 |
+| 71 | 上步执行后发现相对位置突变，切换到版本 5，取消未执行的搬运 | 合爪，正常推进 | A 记录滑落证据和实际保持目标 |
+| 72 | 版本 4 的“抓取成功”回复晚到，拒收 | 执行小幅试抬 | 旧回复只进入诊断日志 |
+| 73 | 根据新腕部画面重新定位，验证退让路径 | 搬运 | A 标明恢复段起点 |
+| 74 | 在允许的重试预算内重新接近 | 放置 | 按局写入实际动作，A 的旧搬运命令从未成为训练标签 |
+
+### 什么时候请求下一块动作
+
+令 `r` 为每个环境实际每墙钟秒推进的控制步数，`L99` 为观测采集至新动作可用的端到端 P99 秒数，预留 `m` 步。队列剩余步数降到 `ceil(r × L99) + m` 前启动续规划。实际调度用近期高分位推进速度，并分别记录排队、拷贝、视觉及解码延迟。
+
+例如控制 25 Hz、仿真推进速度为实时的 4 倍、端到端延迟 80 ms，则延迟跨过 8 个控制步。再留 2 步就要提前 10 步请求。若接触阶段只能信任未来 3 步，应改为本地短闭环或降低该组推进速度。这个例子说明了为什么更快的物理仿真反而更难依赖远程逐步控制。
+
+<a id="expert"></a>
+## 3　生成可复用专家
+
+第一版选桌面方块抓放，第二个任务做双臂叠块，之后再增加有顺序要求的遮盖、开抽屉和双臂交接。先独立定义任务描述、可用观测、资产范围和成功条件。生成模型只能写技能，不能改评分函数或选择测试样本。
+
+**生成循环**　从少量开发场景取得指令、标定、初始视图、可用技能说明和失败片段。生成候选，检查模式、单位、引用对象、可达范围、最大步数和重试次数。逐一在干净场景执行。对开发集失败按定位、不可达、抓空、滑落、错放、未回位和基础设施错误分类。只有前六类反馈给生成器。保留旧版本与反例，通过后把技能、控制器、标定和判题版本一起冻结。
+
+**两种输入方式。** 交互开发允许用 SkyRUA 编写自包含的 `solve(robot, np, math)`。跨局验证时禁用交互残留变量、人工点选和布局编号。批量服务优先接收有界的技能描述，调用预先实现的运动原语。任意 Python 只在隔离的开发环境执行，不能通过 API 上传后直接在仿真进程里执行。
+
+下面给出一个建议的抓放技能格式。解析器按固定技能表解释每个步骤。它不假设已经存在从任意 Python 到 GPU 程序的自动编译器。
+
+~~~json
+{
+  "schema": "skygen.skill.v1",
+  "task": "place_block",
+  "inputs": ["source", "destination"],
+  "frame": "env_local",
+  "pose": "xyz_wxyz",
+  "units": "m_rad",
+  "max_steps": 300,
+  "max_retries": 2,
+  "steps": [
+    {"op": "locate", "object": "source"},
+    {"op": "approach", "object": "source", "offset": [0, 0, 0.09]},
+    {"op": "grasp", "object": "source", "verify": "lift_tracks_hand"},
+    {"op": "transfer", "target": "destination", "guard": "still_held"},
+    {"op": "release", "verify": "stable_at_destination"},
+    {"op": "retreat"}
+  ],
+  "recover": {"lost_grasp": "relocalize", "no_path": "switch_arm"}
+}
+~~~
+
+抓取时保存 `T_object_tcp = inverse(T_world_object) × T_world_tcp`。换布局后用 `T_world_object_new × T_object_tcp` 恢复目标，再重新做 IK 和碰撞检查。搬运和放置阶段改变参考物，分别绑定被抓物和支撑物。叠块任务还要跟踪塔顶、支撑关系和释放后的稳定性。
+
+**控制器有两种信息权限。** 视觉教师从学生可用的图像和本体感知估计物体姿态。真值教师从场景读物体位姿、接触和速度，适合批量规划。两者在数据清单中分开标注。如果两种不同的正确动作在学生眼中无法区分，应补视角、历史或指令，也可以排除歧义样本。仅仅删除真值字段无法解决隐含的动作歧义。
+
+<a id="sim"></a>
+## 4　Isaac Lab 并行采集
+
+### 首版保持任务可对照
+
+[全文已核] [SkyRUA Bridge](https://github.com/HexaFuture/SkyRUA/blob/4c8f20d9cdb4d613744b767376524b624034990c/skyrua/xpl/bridge.py#L39-L104) 发动作后等下一帧，协议 WAIT 允许原版仿真暂停。把 `solve` 逐个塞进同一个 `get_action` 循环会出现首个环境等新观测、主线程等整个程序结束的相互等待。开发兼容层可让每槽独立执行程序，共享一个仿真主循环。若所有槽都等最慢程序准备好后再一起推进，仍会产生批次阻塞。兼容层只用来核对语义。
+
+[全文已核] [RoboDojo 的 Isaac Lab Arena 分支](https://github.com/RoboDojo-Benchmark/RoboDojo/tree/7689a6d41eff4997707436857cf727feb8834272) 提供 42 个基础任务和 12 个随机变体。[多环境执行器](https://github.com/RoboDojo-Benchmark/RoboDojo/blob/7689a6d41eff4997707436857cf727feb8834272/source/manip_eval_tasks/manip_eval_tasks/utils/multi_env_eval.py) 已按背景光照分批、维护活跃掩码、锁存终局并导出每局 HDF5。当前会按批重建环境。并发参数给出上限，不能假设运行中自动补满已结束的槽。上游任务与评测布局只用于兼容性和独立评估，训练用自建或明确允许训练的资产及场景。
+
+| 位置 | SkyGen 计划增加的代码 | 首个检查 |
+|---|---|---|
+| `policy/skygen/` | 实现 Arena 的 `create_policy`、`get_action`、`reset(env_ids)` | 同一批有提前完成、超时和较小的尾批 |
+| `adapters/x5` | 观测、动作、坐标和时间映射 | 两个不同原点下，相同局部布局给出相同几何 |
+| `runtime/skills` | 张量化阶段、目标、计时器、夹爪、重试和 IK | 每步输出 `[N,14]`，只修改活跃槽 |
+| `runtime/judge` | 执行前检查、执行后验证、异常恢复和取消 | 注入滑落，旧搬运块不再执行 |
+| `runtime/collector` | 批量复制、分块写入、完整性检查、断点续传 | 写到一半退出，重启不把半条轨迹当成功 |
+| `adapters/lerobot` | 导出、读回与训练批检查 | 同局动作、图像、语言和掩码能逐步对应 |
+
+**X5 适配细节。** [全文已核] 按 [双 X5 配置](https://github.com/RoboDojo-Benchmark/RoboDojo/blob/7689a6d41eff4997707436857cf727feb8834272/source/manip_eval_tasks/manip_eval_tasks/embodiments/dual_x5/dual_x5.py)、[控制频率换算](https://github.com/RoboDojo-Benchmark/RoboDojo/blob/7689a6d41eff4997707436857cf727feb8834272/source/manip_eval_tasks/manip_eval_tasks/utils/robodojo_eval.py)及[原版相机模型](https://github.com/HexaFuture/SkyRUA/blob/4c8f20d9cdb4d613744b767376524b624034990c/skyrua/vision/cameras.py)核对。动作顺序为左六关节、左夹爪、右六关节、右夹爪。绝对关节目标用弧度，夹爪 0 合 1 开。测量关节、测量夹爪和上次命令分别存储。`link6` 与抓取点之间的工具偏置只变换一次。头部相机 320×240，双腕各 640×480。图像放大不能替代标定，须用已知几何检查投影。该提交的双臂 Mimic 位姿与动作互转仍有占位实现，不能直接依赖它做轨迹扩增。
+
+### 量产时分两条路径
+
+| | A　在线视觉闭环 | B　先规划和判定，再渲染 |
+|---|---|---|
+| 适用任务 | 依赖遮挡、文字、外观及视觉反馈的行为，恢复策略 | 目标可由场景状态确定，渲染是主要成本 |
+| 第一遍 | 相机、控制和判断同时运行，保存所有动作及必要观测 | 无相机或低成本预览，保存完整初态、逐步状态、控制、事件和判定 |
+| 第二遍 | 复核、编码和导出 | 仅对入选轨迹重建画面，多视角渲染与动作对齐 |
+| 主要风险 | 摄像头、推理和 GPU 到 CPU 拷贝占满带宽 | 接触漂移、遮挡与动作不一致、画面变化改变任务语义 |
+| 入库条件 | 记录真实采样时刻，控制器没有读到未来帧 | 回放验证通过，物体身份、相机、关键事件和任务结果一致 |
+
+路径 B 明确区分两种回放。**动作回放**从初态重新执行命令，复算接触事件和结果，偏移过大的样本拒收。**状态回放**逐步恢复已有姿态，主要服务渲染，只证明状态和画面可对应。不能据此宣称物理可重现。柔性材料、复杂接触和视觉依赖强的任务先走 A。颜色指令、物体身份及视角可见性与随机化必须一致。改变摩擦、质量或几何时重跑动力学。
+
+### 从小批次扩展
+
+1. 单 GPU 先用相同背景的两个槽、三个独立布局测试尾批。随后按 N=2、4、8 等逐步增加并行量，比较每小时合格数据、峰值内存、重建和写盘耗时。
+2. 同类场景按资产、光照、相机、控制模式及预计时长分组。优先批量计算目标和 IK。将 `phase[N]`、`target[N,7]`、`last_q[N,2,6]`、`retry[N]` 留在设备。避免每个槽单独把全图复制到 Python。
+3. 相同拓扑再做常驻环境。仅当已完成槽的末帧和状态被复制后，重新初始化它的计时器、动作历史、视觉跟踪器、评分器和随机化。相机刷新后才接受新局首帧。换资产拓扑仍按组重建。
+4. 对同分辨率视角评估 [Isaac Lab TiledCamera](https://github.com/isaac-sim/IsaacLab/blob/v2.3.2/source/isaaclab/isaaclab/sensors/camera/tiled_camera.py) 批量渲染，先核对原生渲染的一致性。头部、双腕可分开处理。[全文已核]
+5. 多 GPU 用独立仿真进程消费互斥布局分片。分片 ID、模板、种子与版本由任务清单预先分配。租约过期可重试，同一内容只提交一次。规划、渲染、编码可按队列积压独立扩容。普通采集无需训练式梯度同步。
+
+<a id="data"></a>
+## 5　从轨迹到可训练的 VLA 数据
+
+**推荐保留三份逻辑视图。** 物理原件用于追溯，训练视图只暴露部署可见输入，诊断视图保存真值、接触、进度和干预。三者通过固定局 ID 和步号关联，避免复制多份视频。
+
+| 数据 | 约定 |
+|---|---|
+| 观测 | `obs[0:T+1]`，含首帧和末帧。每台相机有单独的采样步、标定 ID 与有效标志 |
+| 动作 | `actions[0:T]`。主标签为最终送入 `env.step` 的目标。另存策略原始建议、约束处理后命令与可获取的执行器目标 |
+| 任务 | 语言指令、来源、资产与布局 ID、技能哈希、随机参数、仿真器版本、控制频率 |
+| 事件 | 抓取、释放、滑移、重规划、保持、接管、失败原因、阶段边界、终止和截断 |
+| 质量 | 判题版本、任务成功、复核状态、回放误差、相机有效率、训练权限和数据划分 |
+
+预测目标为 `obs[t] → actions[t]`。时间窗内的动作块不得跨局，尾部填充须有掩码。若下一步视觉延迟两帧，训练时应明确采用采集时实际可用的观测或单独发布已重对齐版本，不能把未来帧作为当前输入。不要把 `observations/policy/actions` 里的历史动作误当当前标签。
+
+**采集提交顺序**　为每局分配唯一标识，写临时分块与校验和。检查帧号连续、时长、数值、关节和夹爪范围、视频解码、首末帧、终局及因果顺序，再提交不可变清单。文件存在不代表完成。写队列达到上限时减少新环境接入或在步边界暂停，禁止丢掉一帧后继续把其余标签按位置拼接。
+
+**数据分流**　干净成功局进入基础行为克隆集。恢复成功局保留失败起点、介入角色与恢复边界，按目的挑选恢复动作。失败局进入诊断或奖励学习集，不默认模仿最后的错误动作。等待网络产生的长静止段单列，接触稳定所需的等待保留。统计每个难度、视角和左右手的产量，避免只剩最容易的局。
+
+**划分与去重**　先按场景母模板、物体族、背景与任务组合划分训练、开发和封存评估，再对各自随机化。原轨迹和全部复渲染、改写指令及恢复分支归入同组。索引同时保留文件哈希和源轨迹族 ID，相同状态路径换十种纹理只计一次独立运动。归一化统计只从训练集拟合。
+
+**训练导出**　先用 HDF5 或列式轨迹保留原件，再经适配器输出 [LeRobotDataset v3](https://huggingface.co/docs/lerobot/en/lerobot-dataset-v3)。低维状态、动作和时间戳写入 Parquet，多视角画面按相机写视频，元数据保存分片偏移与任务引用。编码完成后调用 `finalize()`，用真实训练读取器随机读首尾、跨分片与短局并组一个 batch。〔官方文档已核〕
+
+下游先验证小型行为克隆训练能拟合一个小子集，再对接 VLA。使用相同学生、相同训练预算和同一组未见场景，对照基础数据、增加独立运动、增加外观变体、增加恢复片段四种输入。分别报告任务成功、恢复成功、动作平滑性和单位数据成本。训练损失下降本身不足以证明示教更好。
+
+<a id="scale"></a>
+## 6　如何估算产量和成本
+
+主指标为 **去重后合格的独立轨迹数 ÷ 从建场到完成编码与检查的墙钟小时数**。另列独立运动数、画面变体数、合格控制步数、GPU 小时、模型调用费用、冷启动时间、失败原因和每阶段 P50/P95/P99。模型开发成本单列并按复用次数摊销。
+
+假设每局 550 步、25 Hz，三路 uint8 RGB。以下是容量算例，未在 GPU 上实测。
+
+| 问题 | 算法 | 结果 |
+|---|---|---|
+| 一局模拟时长 | 550 ÷ 25 | 22 s |
+| 单时刻三路原始画面 | (320×240 + 2×640×480) × 3 | 2,073,600 B |
+| 每局含末帧的未压缩画面 | 551 × 2,073,600 | 约 1.06 GiB |
+| 32 槽按实时速度的原始图像流量 | 32 × 25 × 2,073,600 | 约 1.66 GB/s |
+| 目标每天 1 万条，平均 550 步 | 10,000 × 550 ÷ 86,400 | 约 63.66 个合格控制步/s |
+| 若全部有效步中仅 60% 入库 | 63.66 ÷ 0.60 | 约 106.1 个总控制步/s |
+
+最后一行的 60% 是按控制步统计的端到端有效比例。失败局和成功局时长不同时，不能用局成功率直接替代。1 万局原生图像约 11.43 TB，需在实际素材上测编码速度、压缩率和训练解码开销。若并行数提高后每小时入库量下降，先检查重建、慢槽、渲染、拷贝、写盘和失败率。
+
+**是否值得二遍渲染**　同一组尝试下，设在线方案平均成本为 `A`，只跑物理的平均成本为 `B`，进入二遍的比例为 `p`，重建、渲染与复验平均成本为 `R`，两种方法的最终入库比例分别为 `qA` 和 `qB`。按相同计费单位比较 `A/qA` 与 `(B + pR)/qB`，分母需为正。只有后者更低且下游质量不降，才优先采用二遍渲染。并行流水线还要单独查最慢阶段的吞吐。
+
+<a id="ecosystem"></a>
+## 7　API 和生态怎样设计
+
+### 用户入口与内部数据流
+
+**对外优先提供任务接口。** 客户端提交数据需求，服务端返回作业 ID、可复现清单和进度。推理 API 只负责生成或复核。实时控制走进程内张量、共享内存或同机 GPU 缓冲，不把每张原始 RGB 编成 JSON 发给模型。
+
+| 拟议接口 | 输入与结果 |
+|---|---|
+| `POST /v1/skills/propose` | 任务、能力清单、经允许的开发视图和失败证据，返回未验证的技能候选 |
+| `POST /v1/skills/validate` | 冻结候选哈希与预先确定的用例清单，返回逐局结果、覆盖和错误分类 |
+| `POST /v1/runs` | 已验收技能、场景分片、总尝试或成本上限、目标合格条数、导出格式，返回 `run_id` |
+| `GET /v1/runs/{id}/events` | 通过 SSE 读取进度、瓶颈、失败分类、已提交分片及恢复游标 |
+| `POST /v1/runs/{id}/cancel` | 停止接纳新局，收尾已写分块并标明未完成局 |
+| `GET /v1/datasets/{id}/manifest` | 返回不可变版本、相机与动作约定、校验和、分组和许可来源 |
+
+建议的请求示例，下面的名称是示意值。正式服务解析成固定版本和哈希后再启动。
+
+~~~json
+{
+  "task": "place_block.v1",
+  "embodiment": "dual_x5.v1",
+  "skill": "pick_place.v3",
+  "layout_split": "owned_train_A",
+  "teacher": "state",
+  "render_mode": "verified_replay",
+  "judge": ["local_step", "task_terminal", "async_review"],
+  "limits": {"accepted_episodes": 1000, "max_attempts": 1800},
+  "export": ["trajectory", "lerobot_v3"],
+  "seed": 42
+}
+~~~
+
+服务端校验身份、允许的数据范围和资源配额。提交使用幂等键，重复请求返回原作业。网络重试不能重复执行已消费动作。外部复核只接收许可范围内的裁剪片段，默认关闭外发。拒答、格式不合格、限流或请求失败均记为未知，超过预算停止新请求。模型输出只作为候选，完整解析并通过业务校验后才使用。
+
+### 插件和贡献方式
+
+| 组件 | 实现者提交 | 合入检查 |
+|---|---|---|
+| Task | 任务卡、语言模板、场景生成、独立判题和失败样例 | 正反例、重置稳定性、目标可见性、顺序条件 |
+| Embodiment | 机器人模型引用、坐标、动作空间、夹爪、相机、IK | 同姿态往返误差、左右手、单位和工作空间 |
+| Skill | 受限技能、观测依赖、版本、恢复条件 | 新布局、超时、重置、跨任务污染和特权状态声明 |
+| Observer / Judge | 流式视觉、阶段检查、置信度及校准集 | 过期、乱序、未来帧泄漏、误拦和漏检 |
+| Simulator | 环境创建、批步进、局部重置、状态快照和回放 | 同步语义、尾批、终局和帧对齐 |
+| Writer / Trainer | 数据写入与加载、训练特征映射 | 部分写入恢复、读回、遮蔽、解码和最小训练批 |
+
+首版用 Git 中的版本清单和内容哈希管理任务、技能、数据和评测结果。先统一契约测试和故障回放样例，再做可检索目录和可视化工作台。工作台同步显示多视角、阶段、动作队列、判定证据与恢复点，支持从失败前一个快照分支重跑。排行榜同时列独立运动数、成功率、端到端速度、机器配置和学生表现，按是否使用特权状态分组。
+
+每个扩展应说明代码、模型、资产和数据的来源、版本和许可范围，分别核实训练和再分发条件。代码仓库的许可不能自动代替模型或资产的许可。默认发布接口、合成样例和复核方法，未获许可的素材不打包。
+
+<a id="roadmap"></a>
+## 8　实施顺序与退出条件
+
+| 阶段 | 最小交付 | 进入下一阶段前要回答的问题 |
+|---|---|---|
+| M0　调度契约 | 下方的确定性消息测试和本机 HTTP 自检，已测试 | 迟到请求能否覆盖新局，慢回复会不会拦住快槽 |
+| M1　单任务 | 一个自建抓放场景，一个手写真值技能，原始轨迹和独立判题 | 关节、相机、动作和终局是否对齐，失败会不会进入成功集 |
+| M2　生成与复用 | 一份由本地或 API 产生的技能，和手写技能在同组未见布局比较 | 是否脱离点选和旧变量，失败类型能否复现，跨布局表现如何 |
+| M3　连续判断 | 异步视觉、逐步检查、滑落与过期回包注入，先旁路后干预 | 在相同起点比较无干预、仅本地判定、加入视觉复核的净收益 |
+| M4　量产与读回 | 双 X5 叠块，分片采集、两类渲染、LeRobot 导出，真实加载训练批 | 每小时合格独立轨迹是否增加，回放是否改变结果，相机是否漂移 |
+| M5　扩展生态 | 第二种机器人或第二个仿真器、插件测试、数据卡与固定评估 | 换平台要重写多少技能，增加相同成本的数据能否提高学生未见任务成功率 |
+
+最先应测的反例是抓空后保持错误姿态、腕部画面冻结、目标被遮挡、状态正确但画面不匹配、成功后立刻重置、写盘中断、模型回复跨局和同源轨迹误入测试。未测量前不承诺并发数或加速倍数。若语义复核没有带来净改进，就将它移到离线质检支路。若回放经常改变关键接触，就保留在线采集。
+
+<a id="check"></a>
+## 9　两个可运行的时序检查
+
+以下示例只需 Python 3.10 以上的标准库，无需模型、GPU 或外部网络。保存为同一目录下的两个文件，在普通 Python 模式运行，不要关闭断言。第一个测试用单轴整数增量模拟动作，第二个只监听本机随机端口。两者均不包含物理、视觉模型或训练数据生成。
+
+~~~text
+python stream_check.py
+python http_check.py
+~~~
+
+第一项预期 4 个槽共 24 次状态转移，接纳 4 条回复，拒收 2 条过期版本、1 条重复、1 条越界、1 条超龄回复。第二项让一个 HTTP 请求先阻塞，确认另一路可推进，再解除阻塞并拒绝已失效的旧结果。
+
+<details>
+<summary>stream_check.py · 版本、乱序、终局和时间对齐</summary>
+
+~~~python
+"""SkyGen scheduling fixture. Python 3.10+, deterministic, no external packages."""
+from collections import Counter
+from dataclasses import dataclass, field
+
+@dataclass(frozen=True)
+class Reply:
+    env: int
+    episode: int
+    rev: int
+    request: int
+    observed: int
+    moves: tuple[int, ...]
+
+@dataclass
+class Slot:
+    episode: int = 0
+    rev: int = 0
+    wanted: int = 0
+    chunk: dict = field(default_factory=dict)
+    states: list = field(default_factory=lambda: [0])
+    actions: list = field(default_factory=list)
+    seen: set = field(default_factory=set)
+
+    def invalidate(self):
+        self.rev += 1
+        self.chunk.clear()
+
+    def admit(self, t, r):
+        if (r.episode, r.rev) != (self.episode, self.rev):
+            return "obsolete"
+        if r.request != self.wanted or (r.rev, r.request) in self.seen:
+            return "superseded"
+        age = t - r.observed
+        if not 0 <= age <= 2 or age >= len(r.moves):
+            return "expired"
+        if any(type(a) is not int or abs(a) > 1 for a in r.moves):
+            return "invalid"
+        # The fixture models independent increments. Real chunks also need a
+        # state/prefix match before their remaining suffix can be accepted.
+        self.chunk = dict(enumerate(r.moves[age:], start=t))
+        self.seen.add((r.rev, r.request))
+        return "accepted"
+
+    def step(self, t):
+        # Integer motion in a toy world. Zero is a hold ONLY in this fixture.
+        a = self.chunk.pop(t, 0)
+        self.actions.append(a)
+        self.states.append(self.states[-1] + a)
+
+def run():
+    slots = [Slot() for _ in range(4)]
+    base = (1, 1, 1, 1, 1, 1)
+    arrivals = {
+        1: [Reply(i, 0, 0, 0, 0, base) for i in (0, 1, 3)],
+        2: [Reply(0, 0, 0, 0, 0, base), Reply(2, 0, 0, 0, 2, (9,))],
+        3: [Reply(1, 0, 0, 1, 2, base), Reply(3, 0, 0, 1, 2, base)],
+        4: [Reply(1, 0, 1, 2, 3, (1, -1, -1)), Reply(2, 0, 0, 0, 0, base)]
+    }
+    verdicts = Counter()
+    ended = []
+    for t in range(6):
+        if t == 2:
+            slots[1].wanted = slots[3].wanted = 1
+        if t == 3:
+            slots[1].invalidate()        # New local event cancels the queued suffix.
+            slots[1].wanted = 2
+            ended.append(slots[3])
+            slots[3] = Slot(episode=1)   # Reuse the slot, never the episode identity.
+        for r in arrivals.get(t, ()):
+            verdicts[slots[r.env].admit(t, r)] += 1
+        for s in slots:
+            s.step(t)
+    records = ended + slots
+    assert all(len(s.states) == len(s.actions) + 1 for s in records)
+    assert slots[0].actions == [0, 1, 1, 1, 1, 1]
+    assert slots[1].actions == [0, 1, 1, 0, -1, -1]
+    assert slots[2].actions == [0] * 6 and slots[3].actions == [0] * 3
+    assert verdicts == Counter(accepted=4, obsolete=2, invalid=1, superseded=1, expired=1)
+    print(dict(verdicts), "transitions", sum(len(s.actions) for s in records))
+
+if __name__ == "__main__":
+    run()
+~~~
+
+</details>
+
+<details>
+<summary>http_check.py · 两个本机 HTTP 请求并发，慢请求失效</summary>
+
+~~~python
+"""Deterministic local transport check. Save next to stream_check.py."""
+import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.request import Request, build_opener, ProxyHandler
+from stream_check import Slot, Reply
+
+started = threading.Event()
+release = threading.Event()
+
+class Mock(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        if self.path != "/mock":
+            return self.send_error(404)
+        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if data["env"] == 1:
+            started.set()
+            if not release.wait(5):
+                return self.send_error(504)
+        body = json.dumps(dict(data, moves=[1, 1, 1])).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+def request(url, env):
+    q = dict(env=env, episode=0, rev=0, request=0, observed=0)
+    req = Request(url, json.dumps(q).encode(), {"Content-Type": "application/json"})
+    with build_opener(ProxyHandler({})).open(req, timeout=7) as response:
+        return Reply(**json.load(response))
+
+def check_http():
+    slots = [Slot(), Slot()]
+    with ThreadingHTTPServer(("127.0.0.1", 0), Mock) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/mock"
+            with ThreadPoolExecutor(2) as pool:
+                slow = pool.submit(request, url, 1)
+                try:
+                    assert started.wait(3)
+                    quick = pool.submit(request, url, 0).result(timeout=3)
+                    assert not slow.done()
+                    assert slots[0].admit(1, quick) == "accepted"
+                    slots[0].step(1)
+                    slots[1].invalidate()
+                finally:
+                    release.set()
+                assert slots[1].admit(2, slow.result(timeout=3)) == "obsolete"
+                assert slots[0].actions == [1] and slots[1].chunk == {}
+        finally:
+            server.shutdown()
+            worker.join(timeout=2)
+    print("HTTP mock passed. Fast slot advanced. Late response discarded.")
+
+if __name__ == "__main__":
+    check_http()
+~~~
+
+</details>
+
+<a id="sources"></a>
+## 10　值得直接借鉴的开源实现
+
+下面的 [全文已核] 指实际核对所链接的上游源码及对应接口，不代表整套仓库运行复现，也不包含论文性能背书。
+
+| 实现 | 可直接学习的机制 | 迁移边界 |
+|---|---|---|
+| [全文已核] [SkyRUA](https://github.com/HexaFuture/SkyRUA/blob/4c8f20d9cdb4d613744b767376524b624034990c/skyrua/board/worker.py#L172-L309) | 保留交互上下文、分单元执行并接收环境终局 | 终局能中断最后单元。采集器要在动作提交边界记录，不能只解析页面日志 |
+| [全文已核] [RoboTwin 专家生成](https://github.com/RoboTwin-Platform/RoboTwin/blob/bf44be51cf5717a5595ce59447f2cf5263d2aa95/code_gen/task_generation.py#L27-L181)与[采集](https://github.com/RoboTwin-Platform/RoboTwin/blob/bf44be51cf5717a5595ce59447f2cf5263d2aa95/script/collect_data.py#L104-L209) | 根据错误修订 `play_once`，先存成功种子和路径再采集 | 保留独立判题，在回放复核通过后再提交数据 |
+| [全文已核] [双 X5 批执行](https://github.com/RoboDojo-Benchmark/RoboDojo/blob/7689a6d41eff4997707436857cf727feb8834272/source/manip_eval_tasks/manip_eval_tasks/utils/multi_env_eval.py#L69-L155) | 活跃槽、终局锁存、每局 HDF5 | 评测路径按批缓存，扩展时需解决重建、慢槽与写盘 |
+| [全文已核] [ManiSkill 回放](https://github.com/mani-skill/ManiSkill/blob/a4a4f9272ad64b1564035874b605ceb687b63ed8/mani_skill/trajectory/replay_trajectory.py#L120-L226) | GPU 批量回放及成功筛选 | 控制模式、重置选项和数值漂移会影响重现 |
+| [全文已核] [openpi 动作块缓存](https://github.com/Physical-Intelligence/openpi/blob/215abfb2/packages/openpi-client/src/openpi_client/action_chunk_broker.py#L17-L48) | 在一个窗口内依次取已算出的动作 | 这一个缓存类没有提供块内视觉纠错，可作为简单基线 |
+| [全文已核] [LeRobot RTC](https://github.com/huggingface/lerobot/blob/v0.7.1/src/lerobot/inference/rtc.py#L529-L623) 与[结果验收](https://github.com/huggingface/lerobot/blob/v0.7.1/src/lerobot/inference/execution.py#L405-L456) | 上下文、执行前缀、延迟估计、代次和任务版本检查 | 续接功能依赖策略能力。普通动作拼接仍需验证连续性 |
+| [全文已核] [LeRobot ROBOMETER](https://github.com/huggingface/lerobot/blob/v0.7.1/src/lerobot/rewards/robometer/modeling_robometer.py#L210-L280) | 根据指令和视频估计帧级进展与成功概率 | 离线可用完整轨迹，在线只给已发生的窗口并验证延迟和误报。概率不能替代物理判题 |
+
+**项目的第一条验收链**是一个新场景、一次可复用抓取、一条能回放的轨迹、一个训练读取器和一份可解释的失败记录。先让这条链完整工作，再扩大速度、任务和模型的范围。
