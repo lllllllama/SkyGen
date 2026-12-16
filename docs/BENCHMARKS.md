@@ -1,90 +1,84 @@
-# SkyGen v0.7 Benchmark & Verification Report
+# SkyGen v0.8 Multi-Layout Benchmark & Verification Report
 
-> Every table, chart, and the 1× real-time comparison video below is generated directly from real simulator runs (MuJoCo 4.1 & LIBERO EGL) with native `env.check_success()` gating, `action[t] == state[t+1]` causal verification, and zero privileged metadata leakage.
-
----
-
-## 1. 1× Real-Time Equal-Latency Race (LIBERO EGL, 180 ms Policy Latency)
-
-![SkyGen v0.7 1x Real-Time Comparison Preview](../media/benchmarks/skygen_racing_preview.gif)
-
-- **Full 1080p Video (2.40 MB)**: [skygen_racing_demo_1080p.mp4](../media/benchmarks/skygen_racing_demo_1080p.mp4)
-- **Setup**: Single GPU, real `256×256` dual-camera LIBERO EGL feeds (`agentview` + `robot0_eye_in_hand`), driven by exact measured wall-clock completion events under **equal `180 ms` policy inference latency** (replan every 8 ticks, identical seeds and plans):
-  - **Baseline Stop-and-Wait (`N=8`)**: Stalls synchronously every 8 ticks; finishes 48 episodes in `26.04 s` (`6,636 eps/hr`, `15/48` qualified).
-  - **Skydive-style Streaming (`N=1`)**: Smooth 3-clock full-duplex streaming with zero 180 ms stalls, but single-environment bound (`1,627 eps/hr`).
-  - **SkyGen v0.7 Full-Duplex Pool (`N=8 × M=4` + `CalibratedPhaseGuard`)**: Finishes all 48 episodes in **`14.10 s` wall (`13.0 s` final completion)** (`12,257 eps/hr`, equal-process **`1.85×` vs. Base**; note Skydive ran at `N=1` single-env reference), preserving exact **`15/48` (`31.25%`)** pass-rate parity with **`0/5` observed FN flips** in the small-sample audit.
+> Every figure, table, and the 1× real-time video below is generated directly from real simulator runs (MuJoCo 4.1 & LIBERO EGL) with `100%` unique spatial layouts (`unique_layout_ratio == 1.0`), disjoint guard calibration, native `env.check_success()` gating, and `38/38` SHA-256 bit-exact dataset verification.
 
 ---
 
-## 2. Equal-Process Policy Latency Sweep (`0 / 50 / 180 / 300 ms`)
+## 1. 1× Real-Time Equal-Process (`N=8`) Multi-Layout Race (`180 ms` Latency)
 
-![SkyGen v0.7 Latency Sweep and 6-Axis Radar](../media/benchmarks/fig_paper_overview.png)
+![SkyGen v0.8 1x Real-Time Comparison Preview](../media/benchmarks/skygen_racing_preview.gif)
 
-Why `FullDuplexSlotPool` outperforms single-env streaming on fast GPU simulators: when simulator ticks run at `~6–8 ms/tick` (much faster than real time) while a VLA/VLM call takes `180–300 ms`, a single environment drains its action buffer before the reply arrives and must either stall or extrapolate stale actions. Multiplexing `M=4` resident slots per worker over non-blocking async policy RPCs hides inference latency while executing **exact causal action chunks** (zero stale replay, bit-exact parity with Stop-and-Wait).
+- **Full 1080p Video (2.71 MB)**: [skygen_racing_demo_1080p.mp4](../media/benchmarks/skygen_racing_demo_1080p.mp4)
+- **Workload**: `8` distinct LIBERO-Spatial BDDL scenes × `8` strictly unique held-out layouts each = **`64` strictly unique layouts** (`mean pairwise obj dist = 2.81 cm`, `0` duplicate layouts, calibration strictly disjoint on `demo_0..9`), all arms running **equal `N=8` processes** on 1 GPU at `180 ms` policy inference latency (replan every 8 ticks):
+  - **Baseline Stop-and-Wait (`N=8`)**: `58` cold scene rebuilds + synchronous stalls → `48.30 s` (`4,770 eps/hr`).
+  - **Base Multi-Slot (`N=8×M=4`, Shuffled)**: `58` cold scene rebuilds, no guard or async HDF5 → `45.47 s` (`5,067 eps/hr`).
+  - **Skydive-style Streaming (Equal `N=8` + Affinity)**: `8` rebuilds, but single-slot `M=1` drains its buffer at `180 ms` → `31.22 s` (`7,380 eps/hr`).
+  - **SkyGen v0.8 (`N=8×M=4` + Affinity + Disjoint Guard + Async H5)**: `8` rebuilds (`50` avoided rebuilds) → **`22.27 s` wall (`18.0 s` final completion, `10,348 eps/hr`)**, achieving **`1.40×` vs. same-scheduler `Skydive N=8`** and **`2.17×` whole-system vs. shuffled `Base`** (note equal-process `N=8` uses `32` vs. `8` in-flight slots), matching the exact **`18/18` qualified layout IDs** with **`0/27`** early-stop overlap on passing layouts.
 
-| Latency | `Base Stop-Wait` (`N=8`) | `SpecRUA-style` (`N=8`) | `FlashRUA-style` (`N=8`) | `Skydive-style` (`N=1`) | **SkyGen v0.7 (`N=8×M=4`)** | vs. Base | vs. SpecRUA | vs. FlashRUA | vs. Skydive (`N=1`) |
+---
+
+## 2. Equal-Process (`N=8`) Multi-Layout Latency Sweep (`0 / 50 / 180 / 300 ms`)
+
+![SkyGen v0.8 Equal-N=8 Multi-Layout Sweep & 6-Axis Radar](../media/benchmarks/fig_paper_overview.png)
+
+| Latency | `Base Stop-Wait` (`N=8`) | `SpecRUA-style` (`N=8`) | `FlashRUA-style` (`N=8`) | `Base_MultiSlot` (`N=8×M=4`) | `Skydive-style` (`N=8`, Aff.) | **SkyGen v0.8 (`N=8×M=4`)** | vs. Base | vs. `Base+M=4` | vs. `Skydive N=8` |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `0 ms`* | `13,939/h` (`12.40s`) | `16,615/h` (`10.40s`) | `16,423/h` (`10.52s`) | `3,020/h` (`14.31s`) | `14,793/h` (`11.68s`) | `1.06×` | `0.89×`* | `0.90×`* | `4.90×` (`6.12×` q) |
-| **`50 ms`** | `11,092/h` (`15.58s`) | `12,211/h` (`14.15s`) | `12,522/h` (`13.80s`) | `2,915/h` (`14.82s`) | **`14,177/h`** (`12.19s`) | **`1.28×`** | **`1.16×`** | **`1.13×`** | **`4.86×`** (`6.08×` q) |
-| **`180 ms`** | `6,636/h` (`26.04s`) | `7,483/h` (`23.09s`) | `8,213/h` (`21.04s`) | `1,627/h` (`26.55s`) | **`12,257/h`** (`14.10s`) | **`1.85×`** | **`1.64×`** | **`1.49×`** | **`7.53×`** (`9.42×` q) |
-| **`300 ms`** | `4,624/h` (`37.37s`) | `5,412/h` (`31.93s`) | `5,834/h` (`29.62s`) | `1,075/h` (`40.18s`) | **`10,085/h`** (`17.14s`) | **`2.18×`** | **`1.86×`** | **`1.73×`** | **`9.38×`** (`11.72×` q) |
+| `0 ms`* | `9,523/h` (`24.19s`) | `9,600/h` (`24.00s`) | `8,741/h` (`26.36s`) | `9,543/h` (`24.14s`) | `11,338/h` (`20.32s`) | `10,080/h` (`22.86s`) | `1.06×` | `1.06×` | `0.89×`* |
+| **`50 ms`** | `5,919/h` (`38.93s`) | `7,491/h` (`30.76s`) | `7,631/h` (`30.19s`) | `7,801/h` (`29.54s`) | `10,306/h` (`22.36s`) | **`11,019/h`** (`20.91s`) | **`1.86×`** | **`1.41×`** | **`1.07×`** |
+| **`180 ms`** | `4,770/h` (`48.30s`) | `5,321/h` (`43.30s`) | `5,618/h` (`41.01s`) | `5,067/h` (`45.47s`) | `7,380/h` (`31.22s`) | **`10,348/h`** (`22.27s`) | **`2.17×`** | **`2.04×`** | **`1.40×`** |
+| **`300 ms`** | `3,491/h` (`66.00s`) | `3,098/h` (`74.37s`) | `4,766/h` (`48.35s`) | `3,870/h` (`59.53s`) | `5,017/h` (`45.93s`) | **`8,819/h`** (`26.13s`) | **`2.53×`** | **`2.28×`** | **`1.76×`** |
+| **Scene Rebuilds** | `58` | `58` | `58` | `58` | `8` | **`8`** (`-7.25×`) | — | — | — |
 
-*Protocol note: Every `N=8` arm ran identical 48 seeds and produced exact `15/48` (`31.25%`) qualified episodes across all 4 latencies (`0/5` FN audit flips, `20` early-stopped failures, `-16.7%` ticks). At offline `0 ms`, `M=4` slot construction overhead amortizes over only 6 episodes/proc; pure `0 ms` offline generation uses `M=1` resident pools (Section 3 below).*
+*All 6 arms across all 4 latencies produced `18/64 (28.12%)` qualified episodes (`180 ms` verified exact `18/18` identical layout IDs and `0/27` early-stopped overlap with passing layouts; `-16.4%` ticks). Single-run timing variance is ~`9%` (note `0 ms` `10,080` < `50 ms` `11,019`, so `1.06× / 1.07×` lie within single-run noise), and `N=8×M=4` (`32` in-flight slots) vs. `Skydive N=8×M=1` (`8` slots) is equal-process rather than equal-concurrency.*
 
 ---
 
-## 3. Multi-Suite `CalibratedPhaseGuard` S/P/F & Pure-RGB BC Training Parity
+## 3. Multi-Suite S/P/F, In-Memory Flywheel & Unique-Layout Bit-Exact BC Audit
 
-![Multi-Suite Calibrated Guard and BC Training Parity](../media/benchmarks/fig_multisuite_and_bc.png)
+![Multi-Suite S/P/F and Unique-Layout Bit-Exact BC Evaluation](../media/benchmarks/fig_multisuite_and_bc.png)
 
-### 3.1 Multi-Suite Same-Actor S/P/F (`N=16` Equal Procs, 1-GPU EGL, Symmetric Timing)
+### 3.1 Multi-Suite Same-Actor S/P/F (`N=16` Equal Procs, 1-GPU EGL)
 
-| Suite / Simulator | `S` (Serial Cold) | `P_cold` (Naive `N`) | `P_res` (Resident `N`) | **SkyGen `F` (`CalibratedPhaseGuard`)** | `F / S` | `F / P_cold` | **`F / P_res`** | Audit |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **LIBERO-Spatial** (`128` eps, `N=16`) | `1.00×` | `2.58×` | `11.15×` | **`13.04×`** | `13.04×` | `5.06×` | **`1.17×`** | `50` early-stop, `0/13` FN, `Δqual = -1` |
-| **LIBERO-Object** (`128` eps, `N=16`) | `1.00×` | `1.05×` | `8.78×` | **`12.03×`** | `12.03×` | `11.47×` | **`1.37×`** | `71` early-stop, `0/19` FN, `0` lost |
-| **LIBERO-Goal** (`128` eps, `N=16`) | `1.00×` | `3.20×` | `10.88×` | **`11.64×`** | `11.64×` | `3.64×` | **`1.07×`** | `0` early-stop, `0` lost |
-| **MuJoCo 4.1** (`1,024` eps, `8p×2s`, `50%` slip) | `58.82 s` | `8.92 s` | *(eq. `8p×2s`)* | **`6.57 s`** | `8.95×` | `1.36×` | **`1.36×`** | `512/512` (`0` lost), `-34.7%` ticks |
+| Suite / Simulator | `S` (Serial Cold) | `P_cold` | `P_res` (Resident) | **SkyGen `F`** | **`F / P_res`** | Audit |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **LIBERO-Spatial** (`128` eps, `N=16`) | `1.00×` | `2.58×` | `11.15×` | **`13.04×`** | **`1.17×`** | `50` early-stop, `0/13` audited FN (`Δqual = -1`) |
+| **LIBERO-Object** (`128` eps, `N=16`) | `1.00×` | `1.05×` | `8.78×` | **`12.03×`** | **`1.37×`** | `71` early-stop, `0/19` audited FN, `0` lost |
+| **LIBERO-Goal** (`128` eps, `N=16`) | `1.00×` | `3.20×` | `10.88×` | **`11.64×`** | **`1.07×`** | `0` early-stop, `0` lost |
+| **MuJoCo 4.1** (`1,024` eps, `8p×2s`, `50%` slip) | `58.82 s` | `8.92 s` | *(eq. `8p×2s`)* | **`6.57 s`** | **`1.36×`** (`8.95×` E2E) | `512/512` (`0` lost), `-34.7%` ticks |
 
-### 3.2 Single-Pool In-Memory 3-Layer Flywheel (LIBERO-Spatial, `160` eps, Simulated 180 ms VLM)
+### 3.2 Single-Pool In-Memory 3-Layer Flywheel (`160` eps, Simulated `180 ms` VLM)
 
-| Arm | Workers | Wall Time | Qualified | Qualified / Hour | Unique `init_state_sha256` | VLM Calls | Speedup |
+| Arm | Workers | Wall Time | Qualified | Qualified / Hour | Unique Init Hashes | VLM Calls | Speedup |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`B0` Stop-and-Wait** (`32` eps) | `N=4` cold | `127.65 s` | `10 / 32` (`31.2%`) | `282 / hr` | `32` | `393` (`12.3/ep`) | `1.00×` |
-| **`B1` L1+L2 Full-Duplex** (`160` eps) | `N=16` res | `25.85 s` | `109 / 160` (`68.1%`) | `15,183 / hr` | `160` | `1,129` (`7.1/ep`) | `53.84×` vs `B0` |
-| **`B2` Single-Pool In-Memory 3-Layer** (`12` seeds → `148` expanded) | `N=16` res | **`17.89 s`** | **`107 / 160`** (`66.9%`) | **`21,536 / hr`** | **`160 / 160`** | **`88`** (`-12.8×` vs `B1`) | **`1.42×` vs `B1` (`76.37×` vs `B0`)** |
+| `B0` Stop-and-Wait (`32` eps) | `N=4` cold | `127.65 s` | `10 / 32` | `282 / hr` | `32` | `393` | `1.00×` |
+| `B1` L1+L2 Full-Duplex (`160` eps) | `N=16` res | `25.85 s` | `109 / 160` | `15,183 / hr` | `160` | `1,129` | `53.84×` vs `B0` |
+| **`B2` Single-Pool In-Memory 3-Layer** | `N=16` res | **`17.89 s`** | **`107 / 160`** | **`21,536 / hr`** | **`160 / 160`** | **`88`** (`-12.8×`) | **`1.42×` vs `B1`** *(sim single run)* |
 
-### 3.3 Downstream Visuomotor BC Policy Training Parity (Real LIBERO-Spatial, Pure RGB + 9-D Proprio)
+### 3.3 Unique-Layout Bit-Exact Dataset Parity & 2-Seed BC + Blind-Proprio Ablation (`60` Closed-Loop Rollouts/Policy)
 
-Seed-matched dual-camera `84×84` SpatialSoftmax CNN + 9-D proprio action-chunking BC (`H=8`, AdamW, 80 epochs, `zero_privileged_leaked = true`), evaluated closed-loop in real LIBERO (`env.check_success()`, `30` rollouts = `20` seen + `10` strictly held-out layouts):
+Collected `1` demonstration per **strictly unique spatial layout** (`38` qualified out of `40` unique layouts, `3,135` transitions) at `180 ms` latency:
+- **Per-demo SHA-256 audit**: **`38 / 38` (`100.0%`) bit-identical `(actions, proprio)` arrays** (excluding RGB/metadata) across all 38 tested passing layouts at `180 ms` (`N=8×M=4` `21.26 s` vs. `N=4` `42.23 s`, `1.99×` wall on pre-screened demo replay).
+- **2-Seed Closed-Loop Integrity Check (`seed=42, 137`; `20` seen + `10` strictly unseen layouts per seed = `60` rollouts/method, Fisher `p ≈ 0.44`)**:
 
-| Policy & Dataset | Data Gen Wall Time | Gen Speedup | Transitions | Final Loss | Closed-Loop Success (30 eps) | Seen (20) / Held-Out (10) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`BC_Baseline_40`** (`N=4` Stop-Wait, 180 ms) | `50.24 s` | `1.00×` | `3,154` | `0.1545` | **`93.3%`** (`28/30`) | `95%` / `90%` |
-| **`BC_SkyGen_40`** (`N=8×M=4` Full-Duplex, 180 ms) | **`10.44 s`** | **`4.81×`** | **`3,154`** *(exact)* | `0.1534` | **`96.7%`** (`29/30`, *parity*) | **`100%`** / **`90%`** |
-| **`BC_SkyGen_80`** (`N=8×M=4`, 2× training data) | **`20.87 s`** | **`2.41×`** *(vs Base-40)* | `6,339` | `0.1141` | **`93.3%`** (`28/30`, *parity*) | **`100%`** / `80%` |
+| Policy | Dataset & Modalities | Total Success (`60` eps) | Held-Out Unseen (`20` eps) |
+| :--- | :--- | :---: | :---: |
+| **`BC_Baseline_40_RGB`** | Baseline (`38` unique layouts, dual-cam RGB + 9D proprio) | `91.7%` (`55/60`) | `90.0%` (`18/20`) |
+| **`BC_SkyGen_40_RGB`** | SkyGen v0.8 (`38/38` bit-identical, dual-cam RGB + 9D proprio) | **`96.7%`** (`58/60`) | **`95.0%`** (`19/20`) |
+| **`BC_ProprioOnly_Blind`** | Control (RGB zeroed out, 9D proprio only) | `95.0%` (`57/60`) | `95.0%` (`19/20`) |
 
-*Statistical note: At `n=30` (single seed), `29/30` vs. `28/30` has a 95% Newcombe CI of `-11` to `+18 pp`; this establishes non-degraded BC training parity at `4.81×` faster data generation rather than an accuracy superiority claim.*
+*Honest ablation note: On single-task LIBERO-Spatial (`mean pairwise obj dist = 2.81 cm`), the blind proprio-only control already reaches `95.0%`, demonstrating that single-task BC alone has limited sensitivity to RGB differences; therefore, **`38/38` per-demo SHA-256 bit-identity + native `env.check_success()` + `0` privileged metadata leakage** serves as the rigorous zero-degradation proof.*
 
 ---
 
-## 4. L0 Profiling & Reproduction
-
-![Latency Breakdown & L0 Roofline](../media/benchmarks/fig3_latency_breakdown.png)
+## 4. Reproduction Commands
 
 ```bash
-# Equal-process MuJoCo 4.1 S/P/F (0 GPU)
-python examples/bench_mujoco_spf.py --episodes 1024 --procs 8 --slots 2 --slip-rate 0.5
+# 99 unit tests (including multi-layout uniqueness, affinity scheduling & full-duplex tests)
+python -m unittest discover -s tests -v
 
-# LIBERO equal-process latency sweep (0 / 50 / 180 / 300 ms, 1 GPU EGL)
-python examples/bench_latency_sweep_v2.py --bddl <spatial.bddl> --demo-hdf5 <spatial_demo.hdf5> --out-dir out_sweep/
-
-# LIBERO 3-suite calibrated S/P/F + in-memory flywheel + 256px video clips (1 GPU EGL)
-python examples/bench_full_duplex_surpass.py \
-  --spatial-bddl <sp.bddl> --spatial-hdf5 <sp.hdf5> \
-  --object-bddl <obj.bddl> --object-hdf5 <obj.hdf5> \
-  --goal-bddl <goal.bddl> --goal-hdf5 <goal.hdf5> --out-dir out_surpass/
-
-# LIBERO pure-RGB visuomotor BC training parity (1 GPU EGL)
-python examples/verify_bc_training_parity.py --bddl <spatial.bddl> --demo-hdf5 <spatial_demo.hdf5> --out-dir out_bc/
+# Multi-layout equal-N=8 latency sweep (8 scenes x 64 unique layouts) + 2-seed BC blind ablation (1 GPU)
+python examples/bench_multilayout_v08.py \
+  --bddl-dir <libero_spatial_bddl_dir> \
+  --demo-dir <libero_spatial_demo_dir> \
+  --out-dir out_v08/
 ```

@@ -1,6 +1,6 @@
-"""SkyGen — Full-Duplex Action-Physics Pipelining & Verified Parallel Demonstration Generation."""
+"""SkyGen — Full-Duplex Multi-Layout Action-Physics Pipelining & Verified Data Generation."""
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 from skygen.adaptive_guard import CalibratedPhaseGuard, MonotoneGuardSpec, check_monotone_violation
 from skygen.full_duplex import (
@@ -13,6 +13,14 @@ from skygen.full_duplex import (
     SlotPoolMetrics,
     SpeculativeActionPredictor,
     SpeculativeConfig,
+)
+from skygen.layout_scheduler import (
+    LayoutDiversityReport,
+    LayoutSpec,
+    LayoutUniquenessGuard,
+    MultiTaskGuardRegistry,
+    TaskAffinityLayoutScheduler,
+    compute_layout_fingerprint,
 )
 
 __all__ = [
@@ -29,4 +37,10 @@ __all__ = [
     "SlotPoolMetrics",
     "SpeculativeActionPredictor",
     "SpeculativeConfig",
+    "LayoutDiversityReport",
+    "LayoutSpec",
+    "LayoutUniquenessGuard",
+    "MultiTaskGuardRegistry",
+    "TaskAffinityLayoutScheduler",
+    "compute_layout_fingerprint",
 ]
