@@ -1,0 +1,68 @@
+{
+  "scope": "loopback scripted HTTP, not VLA throughput",
+  "requests_per_level": 512,
+  "imposed_delay_ms": 0,
+  "all_match": true,
+  "rows": [
+    {
+      "concurrency": 1,
+      "sent": 512,
+      "correct": 512,
+      "wall_s": 0.1675,
+      "valid_per_s": 3057.264,
+      "call_p95_ms": 0.5,
+      "decision_hash": "91d18796ec5bfba6e8719c5a930ee5168f1efe52b0f22f51e23bfe4e9b1e9876",
+      "ratio": 1.0
+    },
+    {
+      "concurrency": 8,
+      "sent": 512,
+      "correct": 512,
+      "wall_s": 0.1574,
+      "valid_per_s": 3253.126,
+      "call_p95_ms": 2.95,
+      "decision_hash": "91d18796ec5bfba6e8719c5a930ee5168f1efe52b0f22f51e23bfe4e9b1e9876",
+      "ratio": 1.06
+    },
+    {
+      "concurrency": 32,
+      "sent": 512,
+      "correct": 512,
+      "wall_s": 0.1661,
+      "valid_per_s": 3081.885,
+      "call_p95_ms": 13.25,
+      "decision_hash": "91d18796ec5bfba6e8719c5a930ee5168f1efe52b0f22f51e23bfe4e9b1e9876",
+      "ratio": 1.01
+    },
+    {
+      "concurrency": 64,
+      "sent": 512,
+      "correct": 512,
+      "wall_s": 0.1643,
+      "valid_per_s": 3117.03,
+      "call_p95_ms": 69.45,
+      "decision_hash": "91d18796ec5bfba6e8719c5a930ee5168f1efe52b0f22f51e23bfe4e9b1e9876",
+      "ratio": 1.02
+    },
+    {
+      "concurrency": 128,
+      "sent": 512,
+      "correct": 512,
+      "wall_s": 0.1955,
+      "valid_per_s": 2618.804,
+      "call_p95_ms": 165.92,
+      "decision_hash": "91d18796ec5bfba6e8719c5a930ee5168f1efe52b0f22f51e23bfe4e9b1e9876",
+      "ratio": 0.86
+    },
+    {
+      "concurrency": 256,
+      "sent": 512,
+      "correct": 512,
+      "wall_s": 0.586,
+      "valid_per_s": 873.742,
+      "call_p95_ms": 521.1,
+      "decision_hash": "91d18796ec5bfba6e8719c5a930ee5168f1efe52b0f22f51e23bfe4e9b1e9876",
+      "ratio": 0.29
+    }
+  ]
+}

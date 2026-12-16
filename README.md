@@ -1,31 +1,84 @@
 # SkyGen
 
-**持续观察、逐步判定、并行生成机器人示教，服务 VLA 训练。**
+**第三方 API 驱动的机器人技能生成与并行示教系统**
 
 *Streaming robot demonstration generation for vision-language-action policies.*
 
-SkyGen 的目标是让一个操作技能在一批新场景中可靠地工作。模型负责写技能、读失败案例和提出修订。仿真器每步执行、记录并判定，合格的轨迹进入训练集。遇到抓空、滑落或目标变化时，执行器可以在动作块结束前取消剩余动作。
+目标是让一份经过验证的操作技能在大量新场景中反复执行。第三方模型生成技能、复核歧义和提出修正，仿真器在每个控制步检查动作是否有效。遇到滑落或目标变化，执行端可以在模型回复之前取消后续动作。**容量目标是在相同质量要求下，把每小时合格独立示教数提高到串行基线的 100 倍。**
 
-> **项目状态 · 设计稿 0.1 · 2026-12-16**
+> **0.2 · API 优先原型 · 2026-12-16**
 >
-> 本页提供工程设计、公开源码对照和两个可运行的 Python 自检。自检覆盖消息时序与本机 HTTP 并发。尚未接通真实模型或 Isaac Lab，也没有实测的物理成功率、GPU 吞吐或 VLA 训练收益。下文的接口、模块名和目标均为规划。项目与 OpenAI、SkyRUA 及所列上游独立。
+> 已提供 OpenAI 兼容的 Chat Completions 客户端、受限技能候选、异步判定队列和回环测试。当前对外输入仅有公开任务模板与合成事件、合成图像。已在一个第三方网关做过小样本真实调用。尚未运行物理仿真或训练作业。百倍端到端提速与效果保持均待验证。本地模型推理推迟到后续版本。项目与所列上游独立。
 
-[运行方式](#modes) · [流式闭环](#stream) · [技能生成](#expert) · [仿真并行](#sim) · [训练数据](#data) · [容量估算](#scale) · [生态](#ecosystem) · [实施顺序](#roadmap) · [可运行自检](#check) · [参考实现](#sources)
+[快速运行](#modes) · [百倍目标和反例](docs/throughput.md) · [流式闭环](#stream) · [技能生成](#expert) · [仿真并行](#sim) · [训练数据](#data) · [容量估算](#scale) · [生态](#ecosystem) · [实施顺序](#roadmap) · [时序自检](#check) · [参考实现](#sources)
 
 <a id="modes"></a>
-## 1　哪些可以本地跑，哪些需要 API
+## 1　先接第三方 API
 
-[Skydive 的公开介绍](https://openai.com/index/meet-skydive/)描述了桌面画面持续输入、动作执行期间仍能观察、用户随时打断的交互方式。可借鉴的是这些行为。当前核到的入口是 macOS 桌面应用，在[公开模型目录](https://developers.openai.com/api/docs/models/)中没有核到独立的 Skydive 推理接口或可下载权重。SkyGen 的采集服务不依赖这个产品。〔官方文档已核〕
+**已测边界**　人为加入 200 ms 等待后，128 并发的合成 HTTP 吞吐为串行的 105.54～107.19 倍。去掉等待后为 0.86 倍。此测试只覆盖请求调度。[原始结果、控制时效和质量验收](docs/throughput.md)给出了为什么不能直接外推到 VLA 生产。
 
-| 模式 | 生成与修订 | 运行时感知及判定 | 使用边界 |
-|---|---|---|---|
-| 纯本地，无生成模型 | 人写技能或载入冻结版本 | 场景状态、几何、局部视觉、规则 | 可以离线量产，最适合先量系统上限 |
-| 本地模型 | 本机或自管推理服务生成受限技能，候选可用 Qwen3-VL + vLLM | 小视觉模型持续跟踪，较大模型处理歧义片段 | 分别验证模型能力、内存和响应时延。普通开发机可先做协议和回放 |
-| 云端 API | 多图输入与结构化输出生成技能 | 仅处理调用方允许提交的片段或事件 | 限并发、限额、超时降级，保留离线运行路径 |
-| 混合模式，推荐首版 | 本地或 API 写技能，冻结版本后分发 | 仿真端执行快速判断，低置信度片段交给异步复核 | 外部服务中断时仍能执行已验证技能，无法判断的样本隔离 |
-| 桌面交互 | 用户在 SkyRUA 中让 Skydive 探索和修订 | 图像与操作界面用于调试 | 对接生成记录，批量生产不启动桌面会话 |
+### 快速运行
 
-**接口选型。** 本地模型先测试[多模态输入](https://docs.vllm.ai/en/latest/features/multimodal_inputs/)与[受约束的 JSON 输出](https://docs.vllm.ai/en/latest/features/structured_outputs/)，候选模型见 [Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct)。想验证持续会话，可单独测试 [MiniCPM-o 的双工协议](https://github.com/OpenBMB/MiniCPM-o-Demo/blob/main/docs/realtime-protocol-overview.md)。云端可用 [OpenAI 图像输入](https://developers.openai.com/api/docs/guides/images-vision/)和[结构化输出](https://developers.openai.com/api/docs/guides/structured-outputs/)处理任务定义与失败片段。[OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-conversations/)提供会话中的图像输入和工具调用，[Gemini Live](https://ai.google.dev/api/live)提供双向音视频会话。每个后端都要单独测采样、上下文累积、取消、并发和费用。流式返回文本本身不能证明模型持续看到了动作中的最新图像。〔官方文档已核〕
+需要 Python 3.11 或更新版本。建议在独立环境里安装依赖。以下命令中的模型请求均为预览或回环测试。第一条安装命令需要访问软件包索引。
+
+~~~text
+python -m pip install -r requirements.txt
+python -m skygen plan --task place_block
+python -m skygen review --cue slip --images
+python -m unittest discover -s tests -v
+python -m skygen.bench --n 96 --delay-ms 20 --widths 1 8 32
+~~~
+
+`plan` 给出单次抓放的受限参数候选。`stack_blocks` 当前也只产生一个抓放子技能，目标绑定和完整叠块还需要任务控制器。`review` 在 `continue / replan / review` 中给出建议。文本模式用合成信号测试传输，图像模式只发两张合成传感器示意图。`--live` 缺省关闭，未启用时打印拟发送的请求内容，不读取凭证。
+
+### 第三方服务配置
+
+| 环境变量 | 约定 |
+|---|---|
+| `SKYGEN_BASE_URL` | 受信的 HTTPS 服务前缀，包含 API 版本，不含 `/chat/completions` |
+| `SKYGEN_MODEL` | 供应商提供的模型 ID。图像请求需要模型支持多图输入 |
+| `SKYGEN_API_KEY` | 运行环境的密钥管理器注入，不放在命令行、配置文件或仓库中 |
+
+按供应商选择一个前缀。下面是根据官方文档整理的候选接入方式。另用一个兼容网关做过真实小测。下表中的服务商尚未逐家实测。
+
+| 服务 | 前缀 | 适配检查 |
+|---|---|---|
+| [OpenRouter](https://openrouter.ai/docs/api_reference/overview) | `https://openrouter.ai/api/v1` | 选择明确的模型与数据处理策略，确认下游路由、图像和流式支持 |
+| [阿里云百炼](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope) | 使用控制台对应地域和工作空间的兼容前缀，通常以 `/compatible-mode/v1` 结尾 | 该地域模型权限、多图与输出参数 |
+| [Gemini 的 OpenAI 兼容接口](https://ai.google.dev/gemini-api/docs/openai) | `https://generativelanguage.googleapis.com/v1beta/openai` | 目标模型的消息、图像、令牌上限与终止标记 |
+| 其他兼容网关 | 供应商给出的 HTTPS 前缀 | Bearer 认证、Chat Completions、单个文本选择、完整 JSON 或受支持的 SSE |
+
+仅在已有调用授权、预算和经核实的服务地址时启用。下列命令每条最多尝试一次外部请求，可能产生费用。先测试非流式，确认兼容后再测图像和流式。失败不会自动换供应商、改模型或重发。
+
+~~~text
+python -m skygen plan --task place_block --no-stream --live
+python -m skygen review --cue slip --images --live
+~~~
+
+若目标模型要求 `max_completion_tokens`，可追加 `--token-parameter max_completion_tokens --output-cap 320`。在可用 Tk 的桌面系统加 `--ask-key` 可用一次性遮罩输入框替代密钥环境变量。只在明确启用 `--live` 时打开输入框。密钥不用经过命令行。客户端将供应商返回的用量输出到标准错误流，缺失时为 `null`。调用失败仍可能产生费用。
+
+**真实兼容性检查。** 在一个第三方兼容网关，以 35 秒超时、320 输出令牌上限做了 7 次短调用，包括结构化技能、文本复核、SSE 以及不带类别提示的两帧合成图像。7 次都通过结构校验。三路并发的合成图像判定符合脚本预期，最慢一路 21.156 秒。一次技能候选通过结构校验不代表抓取成功。详见[测量口径](docs/throughput.md#external)。
+
+[Gateway](skygen/gateway.py) 支持连接复用、并发上限、每分钟请求数、总尝试数、超时、拒绝重定向与 429 冷却。默认每个实例最多一次请求。限额仅在单个实例内共享，生产环境还需跨进程限额、令牌和金额预算。使用密钥前需独立核实目标域名，程序只检查 URL 结构，不替调用者认证供应商。禁止把第三方服务地址交给模型生成或从任务内容中读取。
+
+客户端接受标准 JSON 或[单行数据事件的 SSE](https://openrouter.ai/docs/api_reference/streaming)。要求单个选择、`finish_reason=stop`，流式还需 `[DONE]`。截断、拒答、工具调用、重复 JSON 键、非法动作序列或过期结果均拒收。当前没有连接第三方实时视频专有协议，SSE 只承载输出增量。接收过程中不执行半条命令。
+
+### 如何借鉴 Freefall
+
+[全文已核] [Freefall](https://github.com/walidboulanouar/freefall/tree/49a36d7b450b8f146618f6f240d7ba27dfef876b) 的桌面交互实现给出了四个可迁移的机制。下表区分已完成的协议能力和后续仿真工作。
+
+| 公开实现 | SkyGen 如何采用 | 当前边界 |
+|---|---|---|
+| [兼容服务适配](https://github.com/walidboulanouar/freefall/blob/49a36d7b450b8f146618f6f240d7ba27dfef876b/src/freefall/providers/openai_compatible.py)与[有类型的快速判定](https://github.com/walidboulanouar/freefall/blob/49a36d7b450b8f146618f6f240d7ba27dfef876b/src/freefall/decide/base.py) | 规划与复核共用一个接口，各自限制返回结构。可以分配不同模型和预算 | 已有协议和候选校验。模型不直接判定任务成功 |
+| [变化帧和心跳](https://github.com/walidboulanouar/freefall/blob/49a36d7b450b8f146618f6f240d7ba27dfef876b/src/freefall/capture/gate.py#L36-L62) | 每槽保留一条在途请求和最新待发观测。事件改变、接触信号或心跳触发复核 | 已实现事件级合并。真实图像差分、腕部兴趣区域和接触检测需接入仿真 |
+| [流片段检查](https://github.com/walidboulanouar/freefall/blob/49a36d7b450b8f146618f6f240d7ba27dfef876b/src/freefall/brain/stream_guard.py)与[过期规划监测](https://github.com/walidboulanouar/freefall/blob/49a36d7b450b8f146618f6f240d7ba27dfef876b/src/freefall/brain/loop.py#L1450-L1485) | 完整返回先验收，再按局、版本、请求序号、观测年龄和墙钟期限过滤 | 已拒收过期和结构异常回复。无序流不自动重组，不能保证取消供应商侧计费 |
+| [动作计时](https://github.com/walidboulanouar/freefall/blob/49a36d7b450b8f146618f6f240d7ba27dfef876b/src/freefall/clock.py#L46-L98) | 分开记录采样、排队、传输、推理、执行和反馈 | 回环报告含墙钟和 P95。生产还需记录任务成功、失效率和落盘延迟 |
+
+[ReviewLane](skygen/review.py) 应每个环境单独创建，跨槽共用有界的 Gateway。仿真循环调用 `observe` 后继续推进，读取 `latest()` 时若无新鲜回复得到 `unknown`。计划改变时调用 `invalidate()`，环境复位调用 `invalidate(new_episode=True)`。只允许在同一事件循环操作。模型回复仅供复核，不能直接给机器人放行动作。
+
+原型的复核默认时限为 4 个控制步与 1 秒中先到者。小测中的外部多模态调用全部超过该时限。要验证在线干预，先旁路计时并确定各阶段的可用截止时间。无法赶上的请求转为事后复盘，不能通过放宽过期检查来追求更高采纳率。正式接入同步仿真时，应在独立事件循环托管网络工作，通过有界队列交换观测和回执，避免仿真主线程阻塞网络收发。
+
+[全文已核] [Roboparty/skydive-RUA](https://github.com/Roboparty/skydive-RUA/blob/5e46a81c79d4e45299a443f65b309224b4fd960b/USAGE.md#backends) 提供第三方视觉网关和观测过期契约。[OpenDCAI Robodive](https://github.com/OpenDCAI/Robodive/blob/4bd9571e7d201598d05c8bbef480e88f0eeeeae8/src/async_clocks.py#L83-L169) 提供多时钟计量与 RGB-D 环形缓冲参考。SkyGen 需要额外维护逐环境版本、训练记录和全链路质量指标。公开项目的桌面交互或单任务耗时不能直接换算为可训练数据产量。
 
 <a id="stream"></a>
 ## 2　持续感知与动作判定如何并行
@@ -35,7 +88,7 @@ SkyGen 的目标是让一个操作技能在一批新场景中可靠地工作。�
 ~~~mermaid
 flowchart LR
     S[仿真时钟] --> O[带时间戳的观测]
-    O --> F[本地逐步判断]
+    O --> F[逐步物理检查]
     O --> V[持续视觉跟踪]
     V --> C[跨环境批量复核]
     V --> F
@@ -60,7 +113,7 @@ flowchart LR
 |---|---|---|
 | 物理与控制 | 参考 X5 的配置，物理 250 Hz、控制 25 Hz | 同一个仿真进程只有一处调用 `env.step`。频率是模拟时间 |
 | 视觉 | 训练相机按采样规范记录，跟踪器消费新帧，接触附近提高腕部关注度 | 记录相机真实采样步、渲染延迟和帧号。重复旧图不可冒充新帧 |
-| 逐步判定 | 每个控制步检查动作前置条件和上步效果，必要时在物理子步收集接触事件 | 本地判定可直接使动作块失效，不等待模型返回 |
+| 逐步判定 | 每个控制步检查动作前置条件和上步效果，必要时在物理子步收集接触事件 | 仿真端判定可直接使动作块失效，不等待模型返回 |
 | 异步语义复核和续规划 | 准备下一动作块时并行处理当前动作。合并不同环境的短片，按截止时间组成小批 | 输入只含当时及之前的证据。排队过久主动过期，不能堵塞整个仿真批次 |
 | 记录和离线复核 | 按块拷贝、编码、质检，独立写盘 | 推理支路可合并过时的普通帧，正式记录支路不允许静默丢帧 |
 
@@ -103,7 +156,7 @@ Transition   obs_t, requested_action_t, applied_target_t, obs_t+1,
 
 令 `r` 为每个环境实际每墙钟秒推进的控制步数，`L99` 为观测采集至新动作可用的端到端 P99 秒数，预留 `m` 步。队列剩余步数降到 `ceil(r × L99) + m` 前启动续规划。实际调度用近期高分位推进速度，并分别记录排队、拷贝、视觉及解码延迟。
 
-例如控制 25 Hz、仿真推进速度为实时的 4 倍、端到端延迟 80 ms，则延迟跨过 8 个控制步。再留 2 步就要提前 10 步请求。若接触阶段只能信任未来 3 步，应改为本地短闭环或降低该组推进速度。这个例子说明了为什么更快的物理仿真反而更难依赖远程逐步控制。
+例如控制 25 Hz、仿真推进速度为实时的 4 倍、端到端延迟 80 ms，则延迟跨过 8 个控制步。再留 2 步就要提前 10 步请求。若接触阶段只能信任未来 3 步，应改为仿真端短闭环或降低该组推进速度。这个例子说明了为什么更快的物理仿真反而更难依赖远程逐步控制。
 
 <a id="expert"></a>
 ## 3　生成可复用专家
@@ -114,7 +167,7 @@ Transition   obs_t, requested_action_t, applied_target_t, obs_t+1,
 
 **两种输入方式。** 交互开发允许用 SkyRUA 编写自包含的 `solve(robot, np, math)`。跨局验证时禁用交互残留变量、人工点选和布局编号。批量服务优先接收有界的技能描述，调用预先实现的运动原语。任意 Python 只在隔离的开发环境执行，不能通过 API 上传后直接在仿真进程里执行。
 
-下面给出一个建议的抓放技能格式。解析器按固定技能表解释每个步骤。它不假设已经存在从任意 Python 到 GPU 程序的自动编译器。
+以下为后续完整技能格式的设计示例。当前 API 原型仅接受 steps、arm、approach_mm、max_retries 四个字段，校验规则见 [protocol.py](skygen/protocol.py)。示例中的目标绑定与恢复图仍需由执行器实现。它不假设已经存在从任意 Python 到 GPU 程序的自动编译器。
 
 ~~~json
 {
@@ -228,9 +281,11 @@ Transition   obs_t, requested_action_t, applied_target_t, obs_t+1,
 **是否值得二遍渲染**　同一组尝试下，设在线方案平均成本为 `A`，只跑物理的平均成本为 `B`，进入二遍的比例为 `p`，重建、渲染与复验平均成本为 `R`，两种方法的最终入库比例分别为 `qA` 和 `qB`。按相同计费单位比较 `A/qA` 与 `(B + pR)/qB`，分母需为正。只有后者更低且下游质量不降，才优先采用二遍渲染。并行流水线还要单独查最慢阶段的吞吐。
 
 <a id="ecosystem"></a>
-## 7　API 和生态怎样设计
+## 7　未来任务服务 API 和生态怎样设计
 
 ### 用户入口与内部数据流
+
+本节是后续要提供的任务服务。当前已实现的是向第三方发出请求的客户端。
 
 **对外优先提供任务接口。** 客户端提交数据需求，服务端返回作业 ID、可复现清单和进度。推理 API 只负责生成或复核。实时控制走进程内张量、共享内存或同机 GPU 缓冲，不把每张原始 RGB 编成 JSON 发给模型。
 
@@ -282,17 +337,17 @@ Transition   obs_t, requested_action_t, applied_target_t, obs_t+1,
 
 | 阶段 | 最小交付 | 进入下一阶段前要回答的问题 |
 |---|---|---|
-| M0　调度契约 | 下方的确定性消息测试和本机 HTTP 自检，已测试 | 迟到请求能否覆盖新局，慢回复会不会拦住快槽 |
+| M0　调度契约 | 确定性调度、HTTP 自检与受限第三方 API 小测，已完成 | 迟到请求能否覆盖新局，慢回复会不会拦住快槽 |
 | M1　单任务 | 一个自建抓放场景，一个手写真值技能，原始轨迹和独立判题 | 关节、相机、动作和终局是否对齐，失败会不会进入成功集 |
-| M2　生成与复用 | 一份由本地或 API 产生的技能，和手写技能在同组未见布局比较 | 是否脱离点选和旧变量，失败类型能否复现，跨布局表现如何 |
-| M3　连续判断 | 异步视觉、逐步检查、滑落与过期回包注入，先旁路后干预 | 在相同起点比较无干预、仅本地判定、加入视觉复核的净收益 |
+| M2　生成与复用 | 一份由第三方 API 提议并通过校验的技能，和手写技能在同组未见布局比较 | 是否脱离点选和旧变量，失败类型能否复现，跨布局表现如何 |
+| M3　连续判断 | 异步视觉、逐步检查、滑落与过期回包注入，先旁路后干预 | 在相同起点比较无干预、仅仿真端规则判定、加入视觉复核的净收益 |
 | M4　量产与读回 | 双 X5 叠块，分片采集、两类渲染、LeRobot 导出，真实加载训练批 | 每小时合格独立轨迹是否增加，回放是否改变结果，相机是否漂移 |
 | M5　扩展生态 | 第二种机器人或第二个仿真器、插件测试、数据卡与固定评估 | 换平台要重写多少技能，增加相同成本的数据能否提高学生未见任务成功率 |
 
 最先应测的反例是抓空后保持错误姿态、腕部画面冻结、目标被遮挡、状态正确但画面不匹配、成功后立刻重置、写盘中断、模型回复跨局和同源轨迹误入测试。未测量前不承诺并发数或加速倍数。若语义复核没有带来净改进，就将它移到离线质检支路。若回放经常改变关键接触，就保留在线采集。
 
 <a id="check"></a>
-## 9　两个可运行的时序检查
+## 9　两个不依赖第三方包的时序检查
 
 以下示例只需 Python 3.10 以上的标准库，无需模型、GPU 或外部网络。保存为同一目录下的两个文件，在普通 Python 模式运行，不要关闭断言。第一个测试用单轴整数增量模拟动作，第二个只监听本机随机端口。两者均不包含物理、视觉模型或训练数据生成。
 
