@@ -1,1 +1,1 @@
-"""SkyGen. Third-party API protocol and synthetic scheduling tests."""
+"""SkyGen. Reusable manipulation skills and verified parallel demonstrations."""

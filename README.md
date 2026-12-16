@@ -1,14 +1,30 @@
-# SkyGen
+# SkyGen · Skydive-inspired robot data generation
 
-**第三方 API 驱动的机器人技能生成与并行示教系统**
+**一次生成技能，在不同布局里并行执行。** 夹爪抓起蓝块，放上橙块，撤离后检查是否稳定。每批轨迹通过物理检查、去重、写盘和读回，右侧计数才会增加。
 
-*Streaming robot demonstration generation for vision-language-action policies.*
+[![SkyGen 实时生成 2,304 条叠块轨迹。点击播放 MP4](media/skygen.gif)](https://raw.githubusercontent.com/lllllllama/SkyGen/main/media/skygen.mp4)
 
-目标是让一份经过验证的操作技能在大量新场景中反复执行。第三方模型生成技能、复核歧义和提出修正，仿真器在每个控制步检查动作是否有效。遇到滑落或目标变化，执行端可以在模型回复之前取消后续动作。**容量目标是在相同质量要求下，把每小时合格独立示教数提高到串行基线的 100 倍。**
+**[▶ 完整视频 · 1× 实时录制](https://raw.githubusercontent.com/lllllllama/SkyGen/main/media/skygen.mp4)**　·　[原始计时](docs/bench/recording.json)　·　[复现实验](docs/stack.md)　·　[双臂采集接口](docs/native.md)
 
-> **0.2 · API 优先原型 · 2026-12-16**
->
-> 已提供 OpenAI 兼容的 Chat Completions 客户端、受限技能候选、异步判定队列和回环测试。当前对外输入仅有公开任务模板与合成事件、合成图像。已在一个第三方网关做过小样本真实调用。尚未运行物理仿真或训练作业。百倍端到端提速与效果保持均待验证。本地模型推理推迟到后续版本。项目与所列上游独立。
+**2,304 条轨迹 · 495,360 个控制步 · 9.35 秒**。视频边生成边录制，右侧为真实墙钟和累计合格数，左侧按仿真时间回放已通过的样本。录制期间平均 **246.5 条/秒**，是同一机器单线程的 **4.35 倍**。关闭录制后，24 线程两轮为 **5.09–5.35 倍**。朴素 24 进程也达到 327.1 条/秒，快于当前线程池。
+
+**单卡 + 4 个 CPU 工作线程**　另一批新布局有 2,209 条直接通过 GPU 判定，95 条在 CPU 重新仿真后通过。合计 2,304 条，含初始化耗时 **13.91 秒**，初始化后 **2.46 秒**。[查看单卡实验和失败记录](docs/stack.md#单卡并行与失败恢复)
+
+> **v0.3 · 实验版**　视频与单卡实验计量的是原创 MuJoCo 笛卡尔夹爪的状态轨迹，含物理和 NPZ 读回。RGB 按需另行导出。RoboDojo 原生吞吐、完整多视角 VLA 训练效果和端到端 100 倍目标仍待验证。
+
+灵感来自 [OpenAI Skydive](https://openai.com/index/meet-skydive/) 的持续观察与行动，以及 [skydive-RUA](https://github.com/Roboparty/skydive-RUA) 和 [Freefall](https://github.com/walidboulanouar/freefall)。SkyGen 独立开发，演示使用第三方 API 预先给出的受限参数和本地控制器，没有调用 Skydive。
+
+### 生成自己的第一批示教
+
+在仓库根目录用 Python 3.12 运行。示例使用已保存的 [技能参数](examples/stack.json)，无需密钥或模型权重。每次运行请使用新目录。
+
+~~~bash
+python -m pip install -r requirements-sim.txt
+python -m skygen.generate --episodes 96 --workers 8 --compare --out runs/first
+python -m skygen.render runs/first/parallel/part-0010000.npz --out runs/first/rgb.npz
+~~~
+
+第一条生成命令会实时显示合格数和吞吐。第二条需要 OpenGL，会给一条轨迹补齐 215 帧 RGB 和语言指令。[单卡验证、指令重放、录制自己的视频](docs/stack.md)。
 
 [快速运行](#modes) · [百倍目标和反例](docs/throughput.md) · [流式闭环](#stream) · [技能生成](#expert) · [仿真并行](#sim) · [训练数据](#data) · [容量估算](#scale) · [生态](#ecosystem) · [实施顺序](#roadmap) · [时序自检](#check) · [参考实现](#sources)
 
@@ -29,7 +45,7 @@ python -m unittest discover -s tests -v
 python -m skygen.bench --n 96 --delay-ms 20 --widths 1 8 32
 ~~~
 
-`plan` 给出单次抓放的受限参数候选。`stack_blocks` 当前也只产生一个抓放子技能，目标绑定和完整叠块还需要任务控制器。`review` 在 `continue / replan / review` 中给出建议。文本模式用合成信号测试传输，图像模式只发两张合成传感器示意图。`--live` 缺省关闭，未启用时打印拟发送的请求内容，不读取凭证。
+`plan` 给出抓放参数候选，`skygen.stack` 负责本场景的目标绑定与运动控制。`review` 在 `continue / replan / review` 中给出建议。文本模式用合成信号测试传输，图像模式只发两张合成传感器示意图。`--live` 缺省关闭，未启用时打印拟发送的请求内容，不读取凭证。
 
 ### 第三方服务配置
 
@@ -82,6 +98,8 @@ python -m skygen review --cue slip --images --live
 
 <a id="stream"></a>
 ## 2　持续感知与动作判定如何并行
+
+以下是完整系统设计。当前 CPU 版本按运动阶段批量检查抬升和搬运期间的逐步状态。视觉复核队列单独运行，尚未接管物理控制。GPU 版本在整批执行完毕后判定。
 
 以叠块为例。夹爪合拢时，视觉跟踪目标有没有离开手指区域。抬升时，检查物块与抓取点的相对位姿是否稳定。若滑落，立即废弃搬运和放置命令，在当前位置采取阶段允许的保持或退让动作，重新定位。几百毫秒后回来的旧视觉判断不能让它继续搬运。
 
@@ -197,6 +215,8 @@ Transition   obs_t, requested_action_t, applied_target_t, obs_t+1,
 
 <a id="sim"></a>
 ## 4　Isaac Lab 并行采集
+
+[原生驱动](skygen/native.py) 已实现双臂回调契约、相机时序审计和六段计时，测试使用模拟回调。下文的真实双臂环境池仍在规划中。
 
 ### 首版保持任务可对照
 
@@ -338,7 +358,7 @@ Transition   obs_t, requested_action_t, applied_target_t, obs_t+1,
 | 阶段 | 最小交付 | 进入下一阶段前要回答的问题 |
 |---|---|---|
 | M0　调度契约 | 确定性调度、HTTP 自检与受限第三方 API 小测，已完成 | 迟到请求能否覆盖新局，慢回复会不会拦住快槽 |
-| M1　单任务 | 一个自建抓放场景，一个手写真值技能，原始轨迹和独立判题 | 关节、相机、动作和终局是否对齐，失败会不会进入成功集 |
+| M1　单任务 | 已完成原创接触堆叠、轨迹读回、重放审计和单视角导出 | 扩展到原生双臂前，核对相机、动作和终局是否一致 |
 | M2　生成与复用 | 一份由第三方 API 提议并通过校验的技能，和手写技能在同组未见布局比较 | 是否脱离点选和旧变量，失败类型能否复现，跨布局表现如何 |
 | M3　连续判断 | 异步视觉、逐步检查、滑落与过期回包注入，先旁路后干预 | 在相同起点比较无干预、仅仿真端规则判定、加入视觉复核的净收益 |
 | M4　量产与读回 | 双 X5 叠块，分片采集、两类渲染、LeRobot 导出，真实加载训练批 | 每小时合格独立轨迹是否增加，回放是否改变结果，相机是否漂移 |

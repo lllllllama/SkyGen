@@ -1,0 +1,1 @@
+{"naive":{"processes":24,"seconds":7.043559500016272,"accepted":2304,"eps":327.10733827046926},"replay":{"samples":2304,"success":2304,"within_1mm_1deg":2304,"max_block_error_mm":0.25233895627163827,"max_block_error_degrees":0.2669177454682487}}

@@ -1,0 +1,6 @@
+{
+  "steps": ["locate", "approach", "grasp", "verify_grasp", "transfer", "release", "verify_release"],
+  "approach_mm": 100,
+  "max_retries": 1,
+  "arm": "auto"
+}

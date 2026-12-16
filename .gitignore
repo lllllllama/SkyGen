@@ -13,6 +13,8 @@ __pycache__/
 *.hdf5
 *.parquet
 *.mp4
+!media/skygen.mp4
+*.npz
 *.log
 runs/
 .cache/
