@@ -1,140 +1,121 @@
-<p align="center">
-  <a href="https://github.com/lllllllama/SkyGen"><img src="media/brand/banner.svg" alt="SkyGen：物理校验的机器人示教生成" width="100%"></a>
-</p>
+<div align="center">
+
+<img src="media/brand/banner.svg" alt="SkyGen" width="100%">
+
+<h2 align="center">SkyGen: 面向机器人示教生成的可组合、物理校验高吞吐运行时</h2>
+
+<h4 align="center">
+  <b>简体中文</b> | <a href="README.en.md">English</a> | <a href="#benchmarks">实验对比</a> | <a href="#comparison">项目对比</a> | <a href="#quickstart">快速开始</a> | <a href="docs/BENCHMARKS.md">详细报告</a>
+</h4>
+
+</div>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.5.0-52f2c1?labelColor=08101d" alt="version 0.5.0">
-  <img src="https://img.shields.io/badge/python-3.12-2f6bff?labelColor=08101d" alt="Python 3.12">
-  <img src="https://img.shields.io/badge/RoboDojo-dual--arm%20HDF5-ff5a1f?labelColor=08101d" alt="RoboDojo dual-arm HDF5">
-  <img src="https://img.shields.io/badge/MuJoCo-4.1.0-8fa3bf?labelColor=08101d" alt="MuJoCo 4.1.0">
+  <a href="https://raw.githubusercontent.com/lllllllama/SkyGen/main/media/benchmarks/skygen_racing_demo_1080p.mp4">
+    <img src="media/benchmarks/skygen_racing_preview.gif" alt="SkyGen vs Baseline 1x real-time comparison on LIBERO-Spatial" width="100%">
+  </a>
 </p>
+
+<p align="center"><em>1× 正常时间流速同屏对照（单卡 LIBERO-Spatial，160 局，真实 256×256 双视角 EGL 渲染，隔帧导出）。左侧基线 <code>B0</code>（N=4 冷启批 + 模拟 180ms/8步等待 + 合成视觉噪声）需 <b>169.99 s</b>（46 合格，974/时）；右侧 <code>SkyGen</code>（N=16 常驻池 + 特权教师→纯 RGB 剥离 + StepGuard 早停）仅 <b>14.77 s</b> 完成全部 160 局（124 合格，30,229/时，墙钟 11.5× / 有效合格 31.0×）。<a href="https://raw.githubusercontent.com/lllllllama/SkyGen/main/media/benchmarks/skygen_racing_demo_1080p.mp4">下载 1080p MP4</a></em></p>
+
+## News
+
+- **2026-12** — 发布 **SkyGen v0.6**：重构六契约通用仿真运行时，新增 `batch_coupled` 耦合求解器护栏、L0 硬件自选路、可审计 `StepGuard` 早停、采集端特权→入库端纯 RGB 剥离接口及单/双臂 $SE(3)$ 片段扩增模块，并补齐 MuJoCo 4.1 与 LIBERO 真机实测。
+- **2026-11** — 发布 **SkyGen v0.5**：MuJoCo 常驻池、流式重放校验与异步三视角 RGB 导出。
+
+## Highlights
+
+- **六契约解耦内核** — 将仿真后端、策略/教师、早停守卫、原生裁判、媒体编码与原子存储解耦，一套引擎适配 MuJoCo、LIBERO 与双臂三视角环境。
+- **常驻去长尾与 L0 自选路** — 常驻多进程池消除 30%–42% 冷启开销，结合动态工作窃取与 `StepGuard` 提前截断无效轨迹；L0 实测渲染/物理比自动选择在线渲染或两遍重放，避免负收益。
+- **耦合求解器安全护栏** — 通过 `Capabilities.batch_coupled` 区分独立进程与耦合 GPU 物理批求解器，在耦合后端自动锁定完整原组同步执行，防止跨槽漂移。
+- **特权采集、纯 RGB 入库** — 支持采集期使用解析教师提升效率，落盘前经 `strip_privileged_info()` 强制剥离特权键，保证下游训练数据零特权泄漏。
+- **防作弊物理校验** — 全部入库数据均绑定原生 `check_success()` 判定、`action[t] == state[t+1]` 因果对齐与 HDF5 磁盘读回重放零漂移抽检。
+
+<a id="benchmarks"></a>
+## Benchmarks & Comparison
 
 <p align="center">
-  <b>简体中文</b> · <a href="README.en.md">English</a> · <a href="docs/robodojo.md">RoboDojo 采集</a> · <a href="#quickstart">MuJoCo 示例</a> · <a href="docs/roadmap.md">路线图</a> · <a href="docs/guide.md">开发指南</a>
+  <img src="media/benchmarks/fig_paper_overview.png" alt="SkyGen multi-simulator speedup bar chart and capability radar chart" width="100%">
 </p>
 
-**用已有专家并行生成双臂示教。** SkyGen 把多个仿真布局合为一次调用，按控制步同步头部与双腕相机，在后台编码图像。任务成功后，逐帧检查三路 RGB 和 14 维动作标签。
+<p align="center"><em>(a) 跨仿真器吞吐倍率柱状图：左侧为完全同演员、同种子的纯运行时 S/P/F 实测（0 丢单），右侧为单卡 LIBERO-Spatial 系统级流水线对照。(b) 六维系统能力雷达图：对比相关 VLM 加速与数据扩增框架的工程覆盖范围。</em></p>
 
-<table>
-  <tr>
-    <td align="center"><h3>3 路 RGB</h3>头部与双腕<br><sub>每个控制步同步一次</sub></td>
-    <td align="center"><h3>14 维</h3>动作标签<br><sub>双臂各 6 关节和夹爪</sub></td>
-    <td align="center"><h3>25 Hz</h3>控制频率<br><sub>相机与状态逐步对齐</sub></td>
-    <td align="center"><h3>逐帧</h3>入库前校验<br><sub>解码、标定和状态对齐</sub></td>
-  </tr>
-</table>
+### 1. 同硬件实测汇总（单次运行，全量原生校验）
 
-## 工作方式
+| 场景与口径 | 基线 (`S` / `B0`) | 朴素并发 (`P_cold`) | 常驻池 (`P_res`) | **SkyGen** | 相对基线 | 相对常驻池 | 质量与审计 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **MuJoCo 4.1**（1,024 局，50% 滑脱，等进程 8p×2s） | `58.82 s` (`S_warm 54.27s`) | `8.92 s` (`6.60×`) | *(同 `8p×2s`)* | **`6.57 s`** | **`8.95×`** (`8.26×` 热) | **`1.36×`** | `512/512`（0 丢单），省 `34.7%` 物理步 |
+| **LIBERO-Spatial**（240 局，1-GPU EGL，N=16） | `314.07 s` (`S_warm 218.90s`) | `39.58 s` (`7.93×`) | `26.26 s` (`11.96×`) | **`24.55 s`** | **`12.79×`** (`8.92×` 热) | **`1.07×`** (`1.15×` 热) | `68/68`（0 丢单），`0/7` 假阴，`5/5` 重放 |
+| **LIBERO-Object**（240 局，1-GPU EGL，N=16） | `339.28 s` (`S_warm 236.10s`) | `42.60 s` (`7.97×`) | `33.29 s` (`10.19×`) | `35.71 s`* | `9.50×` (`6.61×` 热) | `0.93×`* | `43/43`（0 丢单，0 早停），`5/5` 重放 |
+| **LIBERO 流水线**（160 局，B1 vs B0†） | `169.99 s` (`974/hr`) | — | `B2: 26.62 s` (`17.2×`) | **`14.77 s` (`30,229/hr`)** | **`11.5×` 墙钟 / `31.0×` 合格** | — | `124/160` 合格，纯 RGB，`5/5` 重放 |
 
-| 01 / 仿真 SIMULATE | 02 / 采集 CAPTURE | 03 / 校验 VERIFY |
-|---|---|---|
-| 多个布局合为一次仿真调用。主线程执行批量动作和取图，各布局的专家在独立线程决策，提前结束的布局退出下一轮 | 每个控制步只取一次同步观测。三路相机交给后台线程编码 JPEG，同时保存标定、专家命令和实测状态 | 逐张解码图像，检查 25 Hz 标记、标定形状、数值和状态动作对齐，拒绝全程不变的相机序列。仿真器判定成功后才发布文件 |
+> <sub>*LIBERO-Object 早期实测中 `F` 耗时保守计入了约 2.5 s 事后 5 文件磁盘重放抽检（扣除后与 `P_res` 约 1.00× 持平）。†流水线对照 `B1 vs B0` 组合了进程数 `4→16`、消除模拟 `180 ms/8步` 停等与切换特权教师（通过率 `2.70×`），`B2` 因两阶段独立 spawn 低于 `B1`；同演员引擎净增益请以前三行为准。</sub>
 
-<a id="robodojo"></a>
-## 双臂三视角采集
+<a id="comparison"></a>
+### 2. 与相关开源项目的定位对比
 
-接入你已有的 Stack Blocks、Build Tower 或 Organize Table 专家，或直接读取三视角 HDF5。仿真环境、任务资产和专家需单独提供。
-
-~~~bash
-python -m pip install -r requirements-robodojo.txt
-python -m skygen.episodes /path/to/episode_0000000.hdf5
-~~~
-
-状态和动作按左臂 6 关节、左夹爪、右臂 6 关节、右夹爪排列，第 t 帧的动作标签取第 t+1 帧的实测状态。校验器无法从文件内容推断任务是否完成，入库前还要检查仿真器给出的成功信号。[接入专家与读取示例](docs/robodojo.md)
+| 项目 | 核心关注点 | 文献/实测代表口径 | 常驻并发池与早停 | 硬件自选路与耦合安全 | 零漂移重放与纯 RGB 剥离 | 与 SkyGen 关系 |
+| :--- | :--- | :--- | :---: | :---: | :---: | :--- |
+| **SpecRUA** (`arXiv:2612.14929v1`) | VLM 投机解码降延迟 | `1.18–1.23×`（解码时延） | — | — | — | 仅加速单局 VLM，可接入层① |
+| **FlashRUA v3** (`arXiv:2612.13580v3`) | 并行异步工具调用 | `2.13–5.60×`（工具调用） | — | — | — | 仅加速单局推理，可接入层① |
+| **Robodive** (`Skydive-RUA v5.0`) | 三时钟流式控制 + OTG/CCG | `6.92–9.04×`（VLM 在环） | 仅单局守卫 | — | — | 流式控制层，互补底层并发引擎 |
+| **DexMimicGen** (`arXiv:2410.24185`) | 物体中心 $SE(3)$ 片段扩增 | `60→21,000` 示教倍增 | 基础并行 | — | 原生成功判定 | 扩增层范式，已作为原型集成至层③ |
+| **SkyGen (Ours)** | **通用校验型数据生成底座** | **等资源 `1.07–1.36×` / 端到端 `8.95–12.79×`** | **✓（真机核验）** | **✓（L0 + `batch_coupled`）** | **✓（0 漂移 + 纯 RGB）** | **统一底座，可插拔组合上述各层** |
 
 <a id="quickstart"></a>
-## 快速体验 MuJoCo 示例
+## Quickstart
 
-没有双臂环境也能先跑通整条流程。示例用笛卡尔夹爪叠放两个方块，无需 GPU、API 密钥或模型权重。
-
-[![SkyGen 实时录制。左侧回放夹爪叠块，右侧显示通过校验的轨迹数和串并行对照曲线](media/skygen.gif)](https://raw.githubusercontent.com/lllllllama/SkyGen/main/media/skygen.mp4)
-
-<p align="center"><sub>v0.3 CPU 演示：24 线程边生成边录制，9.35 秒 2,304 条合格轨迹。左侧按仿真时间回放样本，右侧按墙钟统计。<a href="docs/bench/recording.json">每批完成时间</a> · <a href="https://raw.githubusercontent.com/lllllllama/SkyGen/main/media/skygen.mp4">下载 MP4</a></sub></p>
-
-准备 Python 3.12。示例使用[已保存的技能参数](examples/stack.json)。
-
-~~~bash
-git clone https://github.com/lllllllama/SkyGen.git
-cd SkyGen
+```bash
+git clone https://github.com/lllllllama/SkyGen.git && cd SkyGen
 python -m pip install -r requirements-sim.txt
-python -m skygen.generate --episodes 96 --workers 8 --compare --out runs/first
-~~~
 
-终端实时显示合格数和吞吐。`--compare` 用同一组种子再跑一次串行对照，核对内容哈希后才报告加速比。每次运行换一个输出目录。
+# 1. 运行全量核心单元测试
+python -m unittest discover -s tests -v
 
-| 输出 | 内容 |
-|---|---|
-| `runs/first/parallel/*.npz` | 每条轨迹的时间戳、状态、速度、控制指令和动作标签 |
-| `runs/first/serial/*.npz` | 相同布局下的串行对照 |
-| `runs/first/report.json` | 拒收原因、耗时、内容哈希和加速比 |
+# 2. 复现 MuJoCo 4.1 等进程 S/P/F 三臂对照（无需 GPU）
+python examples/bench_mujoco_spf.py --episodes 256 --procs 8 --slots 2 --slip-rate 0.5
 
-**连续生成、抽查和批量导出（v0.5）**　复用环境池生成 4 批，用保存的指令独立重放抽样轨迹，再导出 8 条 RGB 示教。最后一条命令需要 OpenGL。单卡和多卡分片见[复现说明](docs/v05.md#复现)。
+# 3. 复现 LIBERO L0 自选路、S/P/F 及系统级流水线（需安装 LIBERO + EGL）
+python examples/bench_libero_spf.py --bddl <task.bddl> --demo-hdf5 <demo.hdf5> --episodes 240 --num-procs 16
+python examples/bench_libero_flywheel.py --bddl <task.bddl> --demo-hdf5 <demo.hdf5> --episodes 160 --out-dir runs/flywheel
+```
 
-~~~bash
-python -m skygen.stream --workers 4 --batch 48 --batches 4 --out runs/pool
-python -m skygen.replay runs/pool
-python -m skygen.frames runs/pool --limit 8 --workers 4 --out runs/images
-~~~
+## Repository Structure
 
-<details>
-<summary><strong>导出单条轨迹的 RGB、语言指令和动作标签</strong></summary>
+```text
+skygen/
+  backend.py            六契约接口、Capabilities.batch_coupled 与干净重置校验
+  pool.py               常驻环境池、连续补槽与耦合批次同步执行
+  async_bus.py          三时钟异步总线、SlotArbiter 仲裁与共享内存环
+  media_pipeline.py     背压异步媒体管道、VerifiedReplayRunner 与原子入库校验
+  cluster.py            多进程 SharedActorBroker 与并行池调度
+  streaming_teacher.py  流式教师接口与 strip_privileged_info() 纯 RGB 剥离
+  guards.py             可选 ContactCommitGuard 与 SmoothHotSwapOTG（默认关闭）
+  expander.py           单/双臂物体中心 SE(3) 轨迹扩增原型
+  spf_bench.py          同种子 S/P/F 三臂拆解与质量非劣门禁
+  adapters/             MuJoCo 4.1 与 LIBERO 轻量适配器
+examples/               MuJoCo 与 LIBERO 可复现基准脚本
+scripts/                科研图表与 1x 对比视频生成脚本
+tests/                  89 项契约、调度、扩增与防作弊审计单元测试
+docs/                   详细实验报告、双臂接口文档与路线图
+```
 
-需要可用的 OpenGL 环境，在仓库根目录执行。
+## Documentation
 
-~~~bash
-python -m skygen.render runs/first/parallel/part-0010000.npz --out runs/first/rgb.npz
-~~~
+| 文档 | 说明 |
+| :--- | :--- |
+| [完整基准报告](docs/BENCHMARKS.md) | 全部实测表格、L0 渲染/物理剖析图（[fig3](media/benchmarks/fig3_latency_breakdown.png)）与复现命令 |
+| [双臂三视角采集](docs/robodojo.md) · [原生 14 维接口](docs/native.md) | 25 Hz HDF5 校验格式、异步三视角 JPEG 编码与拓扑自调优 |
+| [v0.5 报告](docs/v05.md) · [v0.3 基线](docs/stack.md) | 历史多卡状态分片（5,699 条/秒）与早期演示视频 |
+| [开发指南](docs/guide.md) · [路线图](docs/roadmap.md) | 架构扩展接口、阶段门禁与后续规划 |
 
-导出文件含 215 帧 320 × 240 RGB 图像。`rgb[t]` 是执行指令前的画面，`command[t]` 是发送给夹爪的控制目标，`action[t]` 取自下一帧实测状态。[数据格式](docs/stack.md#质检与数据格式)
+## Acknowledgements
 
-</details>
+SkyGen 的部分设计灵感参考了 [OpenAI Skydive](https://openai.com/index/meet-skydive/)、[skydive-RUA](https://github.com/Roboparty/skydive-RUA)、[OpenDCAI/Robodive](https://github.com/OpenDCAI/Robodive) 与 [DexMimicGen](https://arxiv.org/abs/2410.24185)，并在 [MuJoCo](https://mujoco.org/) 与 [LIBERO](https://github.com/Lifelong-Robot-Learning/LIBERO) 上完成公开验证。
 
-<a id="modes"></a>
-<details>
-<summary><strong>接入第三方 API，预览抓放技能请求</strong></summary>
-
-~~~bash
-python -m skygen plan --task stack_blocks
-~~~
-
-默认只打印请求。按[网关配置](docs/guide.md#modes)设置服务地址和模型，显式添加 `--live` 才会发起可能计费的调用。模型只提议受限参数，本地控制器根据仿真状态生成动作。
-
-</details>
-
-## MuJoCo 示例性能
-
-| 实验 | v0.3 | v0.5 | 提升 |
-|---|---:|---:|---:|
-| [同卡，8,192 条状态轨迹](docs/bench/v05/paired.json) | 1,253–1,284 条/秒 | 2,148–2,190 条/秒 | **1.67–1.75×** |
-| [同机，8 条含 RGB 示教](docs/bench/v05/rgb.json) | 7.76 秒 | 1.34 秒 | **5.79×** |
-
-**四卡分片**　GPU 首过 125,665 条，其余 5,407 条由 CPU 重算并通过，共 131,072 个互不重复的初始布局。作业级约 23 秒，约 5,699 条/秒。相对早期笔记本 CPU 单线程约 100×，相对 24 线程约 19×，属于跨硬件的状态产量对比，不含全量 RGB 渲染。
-
-**质量与代价**　[分层抽样重放](docs/bench/v05/replay.json)的 320 条全部再次通过，物块位置偏差不超过 0.262 mm。RGB 对照中非图像数据完全一致，像素通道最大差 2/255，压缩级别降低后文件增大约 36%。[完整口径](docs/v05.md) · [v0.3 基线](docs/stack.md)
-
-> **验证边界**　本节数字只适用于 MuJoCo 笛卡尔夹爪示例。双臂三视角采集应按[相同任务和硬件的测量方法](docs/robodojo.md#速度怎么比)重新计时。同资源端到端 100 倍提速和下游 VLA 训练效果尚未验证。
-
-## 路线图
-
-| 版本 | 重点 | 进入下一版的条件 |
-|---|---|---|
-| **v0.5** 已完成 | MuJoCo 常驻环境池、流式质检、多卡分片、抽样重放 | 已完成 |
-| **v0.6** 进行中 | 双臂三视角采集组件已公开，下一步在相同任务和硬件上对照原生采集 | 原生回放 ≥ 99%，提速上限有实测依据 |
-| **v0.7** | 视频编码、LeRobot v3 导出、训练读取器 | 真实训练读取器能逐步对齐图像、动作和语言 |
-| **v0.8** | 持续判定：异步视觉复核先旁路、后干预 | 相同起点下比无干预有净收益 |
-| **v0.9** | 技能生成与复用：第二个任务验证跨任务复用 | 生成技能在未见布局上不弱于手写技能 |
-| **v1.0** | 等预算 VLA 训练对照与插件接口 | 同预算学生在未见场景成功率提升 |
-
-每一版的交付、止损条件和工程清单见[完整路线图](docs/roadmap.md)。
-
-## 文档
-
-| 你想做什么 | 从这里开始 |
-|---|---|
-| <a id="sim"></a><a id="data"></a>接入双臂环境和训练数据 | [RoboDojo 三视角采集](docs/robodojo.md) · [原生采集接口](docs/native.md) · [Isaac Lab 方案](docs/guide.md#sim) · [VLA 数据](docs/guide.md#data) |
-| 复现实验或录制自己的视频 | [v0.5 复现](docs/v05.md#复现) · [录制演示](docs/stack.md#重现视频) · [录制程序](skygen/movie.py) |
-| <a id="expert"></a><a id="stream"></a>生成技能、处理滑落和过期回复 | [技能参数](docs/guide.md#expert) · [持续感知和动作判定](docs/guide.md#stream) |
-| <a id="scale"></a><a id="check"></a>核算成本和检查时序 | [容量估算](docs/guide.md#scale) · [时序自检](docs/guide.md#check) · [HTTP 并发测试](docs/throughput.md) |
-| <a id="ecosystem"></a><a id="roadmap"></a><a id="sources"></a>了解项目方向 | [路线图](docs/roadmap.md) · [扩展接口](docs/guide.md#ecosystem) · [参考项目](docs/guide.md#sources) |
-
-<sub>灵感来自 <a href="https://openai.com/index/meet-skydive/">OpenAI Skydive</a>、<a href="https://github.com/Roboparty/skydive-RUA">skydive-RUA</a> 和 <a href="https://github.com/walidboulanouar/freefall">Freefall</a>。SkyGen 独立开发，演示没有调用 Skydive。</sub>
+<p align="center">
+  <img alt="Version 0.6.0" src="https://img.shields.io/badge/SkyGen-v0.6.0-0f766e?style=flat-square&labelColor=475569" height="22"/>&nbsp;
+  <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-475569?style=flat-square&logo=python&logoColor=white&labelColor=64748b" height="22"/>&nbsp;
+  <img alt="MuJoCo 4.1" src="https://img.shields.io/badge/MuJoCo-4.1-475569?style=flat-square&labelColor=64748b" height="22"/>&nbsp;
+  <img alt="LIBERO EGL" src="https://img.shields.io/badge/LIBERO-EGL-475569?style=flat-square&labelColor=64748b" height="22"/>
+</p>

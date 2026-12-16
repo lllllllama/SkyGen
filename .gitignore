@@ -14,6 +14,7 @@ __pycache__/
 *.parquet
 *.mp4
 !media/skygen.mp4
+!media/benchmarks/skygen_racing_demo_1080p.mp4
 *.npz
 *.log
 runs/

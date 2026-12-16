@@ -1,5 +1,6 @@
-"""Bounded concurrency/batch auto-tuning and runtime backoff for 3-view capture."""
+"""Bounded concurrency/batch auto-tuning and runtime backoff for capture & topology."""
 from collections import deque
+from dataclasses import dataclass
 import math
 import statistics
 
@@ -343,3 +344,179 @@ class BackoffController:
             step_downs=self.step_downs,
             events=list(self._events),
         )
+
+
+@dataclass(frozen=True)
+class TopologyConfig:
+    """Hardware execution topology scanned by choose_topology."""
+
+    num_sim_procs: int
+    slots_per_proc: int
+    render_mode: str = "online"
+    encode_workers: int = 2
+    policy_batch: int = 8
+
+    def __post_init__(self):
+        for name in ("num_sim_procs", "slots_per_proc", "encode_workers", "policy_batch"):
+            val = getattr(self, name)
+            if not _is_pos_int(val):
+                raise ValueError(f"{name} must be a positive int, got {val!r}")
+        if self.render_mode not in ("online", "verified_replay", "none"):
+            raise ValueError(f"Unsupported render_mode: {self.render_mode!r}")
+
+    def key(self) -> str:
+        return (
+            f"p{self.num_sim_procs}_s{self.slots_per_proc}_{self.render_mode}"
+            f"_e{self.encode_workers}_b{self.policy_batch}"
+        )
+
+    def footprint(self) -> tuple[int, int, int, int, str]:
+        return (
+            self.num_sim_procs * self.slots_per_proc,
+            self.num_sim_procs,
+            self.encode_workers,
+            self.policy_batch,
+            self.render_mode,
+        )
+
+    def as_dict(self) -> dict:
+        return dict(
+            num_sim_procs=self.num_sim_procs,
+            slots_per_proc=self.slots_per_proc,
+            render_mode=self.render_mode,
+            encode_workers=self.encode_workers,
+            policy_batch=self.policy_batch,
+        )
+
+
+def _validate_topology_result(raw, min_quality_pass_rate):
+    if not isinstance(raw, (tuple, list)) or len(raw) != 4:
+        return None, None, None, None, ("invalid_result", "expected 4-tuple (seconds, qualified, attempted, correct)")
+    seconds, qualified, attempted, correct = raw
+    if not isinstance(correct, bool) or not correct:
+        return None, None, None, None, ("incorrect", "correct flag is False or invalid")
+    if not _is_finite(seconds):
+        return None, None, None, None, ("invalid_seconds", f"invalid seconds {seconds!r}")
+    if not _is_pos_int(attempted) or not isinstance(qualified, int) or isinstance(qualified, bool) or not 0 <= qualified <= attempted:
+        return None, None, None, None, ("invalid_counts", f"qualified={qualified!r} attempted={attempted!r}")
+    pass_rate = qualified / attempted
+    if pass_rate < min_quality_pass_rate:
+        return None, None, None, None, (
+            "quality_degraded",
+            f"pass_rate={pass_rate:.4f} < min={min_quality_pass_rate:.4f}",
+        )
+    if qualified == 0:
+        return None, None, None, None, ("zero_qualified", "no qualified episodes produced")
+    tps = qualified / float(seconds)
+    return float(seconds), qualified, pass_rate, tps, None
+
+
+def choose_topology(
+    measure,
+    candidates,
+    repeats=3,
+    *,
+    min_gain=0.05,
+    min_quality_pass_rate=1.0,
+):
+    """Select highest effective qualified throughput topology without quality loss.
+
+    `measure(cfg: TopologyConfig)` must return `(seconds, qualified, attempted, correct)`.
+    Candidates whose quality pass rate drops below `min_quality_pass_rate` are rejected.
+    """
+    if not callable(measure):
+        raise TypeError("measure must be callable")
+    if not _is_pos_int(repeats):
+        raise ValueError("repeats must be positive int")
+    if not _is_finite(min_gain, strictly_positive=False):
+        raise ValueError("min_gain must be finite >= 0")
+    if not _is_finite(min_quality_pass_rate, strictly_positive=False) or min_quality_pass_rate > 1.0:
+        raise ValueError("min_quality_pass_rate must be in [0, 1]")
+
+    uniq = []
+    seen = set()
+    for c in candidates:
+        if not isinstance(c, TopologyConfig):
+            raise ValueError(f"Expected TopologyConfig, got {type(c).__name__}")
+        if c not in seen:
+            seen.add(c)
+            uniq.append(c)
+    if not uniq:
+        raise ValueError("candidates must not be empty")
+
+    n = len(uniq)
+    schedule = [[uniq[(r + i) % n] for i in range(n)] for r in range(repeats)]
+    prelim = {c: [] for c in uniq}
+    rejected = []
+    for round_idx, row in enumerate(schedule):
+        for cfg in row:
+            try:
+                raw = measure(cfg)
+            except Exception as exc:
+                rejected.append(dict(config=cfg.as_dict(), round=round_idx, reason="exception", detail=str(exc)[:160]))
+                continue
+            sec, qual, rate, tps, err = _validate_topology_result(raw, min_quality_pass_rate)
+            if err is not None:
+                rejected.append(dict(config=cfg.as_dict(), round=round_idx, reason=err[0], detail=err[1][:160]))
+            else:
+                prelim[cfg].append((sec, qual, rate, tps))
+
+    eligible = {}
+    cand_evidence = {}
+    for cfg in uniq:
+        rows = prelim[cfg]
+        accepted = len(rows) == repeats
+        if accepted:
+            med_tps = float(statistics.median(r[3] for r in rows))
+            mad_tps = _mad([r[3] for r in rows], med_tps)
+            med_s = float(statistics.median(r[0] for r in rows))
+            min_rate = min(r[2] for r in rows)
+            eligible[cfg] = (med_tps, mad_tps)
+        else:
+            med_tps = mad_tps = med_s = min_rate = None
+        cand_evidence[cfg.key()] = dict(
+            config=cfg.as_dict(),
+            accepted=accepted,
+            valid_runs=len(rows),
+            median_seconds=med_s,
+            median_qualified_per_s=med_tps,
+            mad_qualified_per_s=mad_tps,
+            min_pass_rate=min_rate,
+        )
+
+    evidence = dict(
+        selected=None,
+        reason="no_valid_topology",
+        repeats=repeats,
+        min_gain=float(min_gain),
+        min_quality_pass_rate=float(min_quality_pass_rate),
+        candidates=cand_evidence,
+        rejected=rejected,
+    )
+    if not eligible:
+        raise TuningError("No topology passed quality and timing gates", evidence)
+
+    ordered = sorted(eligible, key=lambda c: c.footprint())
+    chosen = ordered[-1]
+    for cfg in ordered:
+        if not any(
+            other != cfg and _significantly_faster(eligible[other], eligible[cfg], min_gain)
+            for other in ordered
+        ):
+            chosen = cfg
+            break
+
+    max_tps = max(v[0] for v in eligible.values())
+    if len(eligible) == 1:
+        reason = "only_valid_topology"
+    elif eligible[chosen][0] == max_tps and any(
+        other != chosen and _significantly_faster(eligible[chosen], eligible[other], min_gain)
+        for other in ordered
+    ):
+        reason = "fastest_significant"
+    else:
+        reason = "kept_smaller_within_margin"
+
+    evidence["selected"] = chosen.as_dict()
+    evidence["reason"] = reason
+    return chosen, evidence
