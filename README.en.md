@@ -9,15 +9,25 @@
   <a href="https://raw.githubusercontent.com/lllllllama/SkyGen/main/media/skygen.mp4">Download MP4</a>
 </p>
 
-**Run one pick-and-place skill across randomized layouts.** SkyGen simulates contact, checks that the gripper releases a stable stack, and saves verified trajectories. Render RGB frames only for the episodes you want.
+**Collect dual-arm demonstrations from existing experts.** SkyGen batches simulator steps across layouts, synchronizes head and wrist views, and encodes RGB in background threads. Check every JPEG and the 14-dimensional next-state labels before training.
 
-**[v0.5 results](docs/v05.md)** · Four GPUs and CPU recovery produced **131,072 state trajectories in about 23 seconds**. On the same GPU, throughput rose **1.67–1.75×**. A separate eight-episode RGB test ran **5.79×** faster.
+**[RoboDojo integration guide](docs/robodojo.md)** · Bring your own simulator, assets and expert for Stack Blocks, Build Tower or Organize Table. To check an existing three-view demonstration, run the following commands.
+
+~~~bash
+python -m pip install -r requirements-robodojo.txt
+python -m skygen.episodes /path/to/episode_0000000.hdf5
+~~~
+
+<details>
+<summary>Earlier MuJoCo demo and benchmark</summary>
 
 [![A gripper stacks a blue cube on an orange cube while a live chart tracks verified trajectories](media/skygen.gif)](https://raw.githubusercontent.com/lllllllama/SkyGen/main/media/skygen.mp4)
 
 <p align="center"><strong>v0.3 CPU demo · 2,304 verified episodes · 495,360 control steps · 9.35 seconds</strong></p>
 
 The left panel replays selected samples in simulation time. The chart on the right counts episodes in wall-clock time after validation, deduplication, writing and readback. [See the recording log](docs/bench/recording.json).
+
+</details>
 
 ## Quickstart
 
@@ -77,7 +87,7 @@ This prints the request locally. Only `--live` sends a potentially billable call
 
 **Quality and trade-offs.** All 320 [sampled command replays](docs/bench/v05/replay.json) passed. In the RGB comparison all non-image data matched. The largest channel difference was 2/255 and storage grew by about 36%. [Reproduction details in Chinese](docs/v05.md) · [Earlier benchmarks](docs/stack.md)
 
-The fixture uses a Cartesian gripper and two cubes. Native RoboDojo throughput, downstream VLA quality and 100× end-to-end speedup on equal hardware remain unverified.
+These rates apply to the MuJoCo fixture with a Cartesian gripper and two cubes. Evaluate dual-arm capture independently. VLA training quality and 100× end-to-end speedup on equal hardware remain unverified.
 
 
 [Reproduce the demo](docs/stack.md#重现视频) · [Controller](skygen/stack.py) · [GPU runner](skygen/warp_batch.py) · [Replay audit](skygen/audit.py) · [Architecture guide in Chinese](docs/guide.md)

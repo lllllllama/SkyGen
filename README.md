@@ -10,9 +10,17 @@
   <a href="https://raw.githubusercontent.com/lllllllama/SkyGen/main/media/skygen.mp4">下载 MP4</a>
 </p>
 
-**用一份抓放技能，在不同布局里并行生成机器人示教。** SkyGen 先用物理仿真验证抓取、搬运和释放，再为合格轨迹按需生成 RGB 图像和动作标签。
+**用已有专家并行生成双臂示教。** SkyGen 协调多个仿真布局，按控制步同步头部与双腕相机，在后台编码图像。任务成功后，逐帧检查三路 RGB 和 14 维动作标签。
 
-**[v0.5 实测](docs/v05.md)**　四卡约 23 秒生成 **131,072 条状态轨迹**。同卡状态吞吐提升 **1.67–1.75 倍**，含单视角 RGB 的 8 条示教小测加速 **5.79 倍**。
+**[RoboDojo 采集与读取](docs/robodojo.md)**　接入你已有的 Stack Blocks、Build Tower 或 Organize Table 专家，或直接读取三视角 HDF5。仿真环境、任务资产和专家需单独提供。
+
+~~~bash
+python -m pip install -r requirements-robodojo.txt
+python -m skygen.episodes /path/to/episode_0000000.hdf5
+~~~
+
+<details>
+<summary>查看旧版 MuJoCo 实时演示与独立性能基准</summary>
 
 [![SkyGen 实时录制。左侧回放夹爪叠块，右侧显示通过校验的轨迹数和串并行对照曲线](media/skygen.gif)](https://raw.githubusercontent.com/lllllllama/SkyGen/main/media/skygen.mp4)
 
@@ -20,8 +28,10 @@
 
 演示使用 24 个 CPU 线程，边生成边录制。右侧按真实时间统计通过检查、去重并写盘读回的轨迹，左侧按仿真时间回放样本。[查看每批完成时间](docs/bench/recording.json)
 
+</details>
+
 <a id="quickstart"></a>
-## 生成第一批示教
+## 快速体验 MuJoCo 示例
 
 准备 Python 3.12。示例使用[已保存的技能参数](examples/stack.json)，无需 GPU、API 密钥或模型权重。
 
@@ -75,7 +85,7 @@ python -m skygen plan --task stack_blocks
 
 </details>
 
-## 实测速度
+## MuJoCo 示例性能
 
 | 实验 | v0.3 | v0.5 | 提升 |
 |---|---:|---:|---:|
@@ -86,7 +96,7 @@ python -m skygen plan --task stack_blocks
 
 **质量与成本**　[分层抽样重放](docs/bench/v05/replay.json)的 320 条轨迹均再次通过。RGB 对照中非图像数据一致，图像通道最大绝对差为 2/255，文件增大约 36%。[完整口径与复现命令](docs/v05.md) · [旧版基线和录制方法](docs/stack.md)
 
-> 当前结果来自 MuJoCo 笛卡尔夹爪叠块。RoboDojo 双臂接口已用模拟回调测试。原生双臂吞吐、VLA 训练效果和同资源端到端 100 倍提速仍待验证。
+> 本表使用 MuJoCo 笛卡尔夹爪。双臂三视角采集应按[相同任务和硬件的测量方法](docs/robodojo.md#速度怎么比)重新计时。同资源端到端 100 倍提速和下游 VLA 训练效果尚未验证。
 
 
 ## 开发指南
