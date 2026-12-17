@@ -1,8 +1,24 @@
 """SkyGen — Full-Duplex Multi-Layout Action-Physics Pipelining & Verified Data Generation."""
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 from skygen.adaptive_guard import CalibratedPhaseGuard, MonotoneGuardSpec, check_monotone_violation
+from skygen.dagger_elision import (
+    ActiveTargetCohortGate,
+    ControlMode,
+    DaggerComputeElider,
+    ElisionConfig,
+    ElisionDecision,
+    ElisionMetrics,
+    PrefixDriftHealer,
+    ReplayStateCache,
+)
+from skygen.duplex_broker import (
+    BrokerMetrics,
+    CoalescingBatchBroker,
+    PhaseStaggerPlan,
+    ZeroPaddingBucketer,
+)
 from skygen.full_duplex import (
     FullDuplexConfig,
     FullDuplexController,
@@ -22,12 +38,42 @@ from skygen.layout_scheduler import (
     TaskAffinityLayoutScheduler,
     compute_layout_fingerprint,
 )
+from skygen.policy_server import (
+    BatcherConfig,
+    BatcherMetrics,
+    DynamicPolicyBatcher,
+    MPPolicyClient,
+    run_mp_policy_server,
+)
+from skygen.vram_autoscale import (
+    AdaptiveWorkQueue,
+    AutoscaleConfig,
+    GpuTelemetry,
+    HostResources,
+    ScalePlan,
+    VramAutoscaler,
+    WorkerFootprint,
+    probe_host_resources,
+    probe_nvidia_smi,
+)
 
 __all__ = [
     "__version__",
     "CalibratedPhaseGuard",
     "MonotoneGuardSpec",
     "check_monotone_violation",
+    "ActiveTargetCohortGate",
+    "ControlMode",
+    "DaggerComputeElider",
+    "ElisionConfig",
+    "ElisionDecision",
+    "ElisionMetrics",
+    "PrefixDriftHealer",
+    "ReplayStateCache",
+    "BrokerMetrics",
+    "CoalescingBatchBroker",
+    "PhaseStaggerPlan",
+    "ZeroPaddingBucketer",
     "FullDuplexConfig",
     "FullDuplexController",
     "FullDuplexMetrics",
@@ -43,4 +89,18 @@ __all__ = [
     "MultiTaskGuardRegistry",
     "TaskAffinityLayoutScheduler",
     "compute_layout_fingerprint",
+    "BatcherConfig",
+    "BatcherMetrics",
+    "DynamicPolicyBatcher",
+    "MPPolicyClient",
+    "run_mp_policy_server",
+    "AdaptiveWorkQueue",
+    "AutoscaleConfig",
+    "GpuTelemetry",
+    "HostResources",
+    "ScalePlan",
+    "VramAutoscaler",
+    "WorkerFootprint",
+    "probe_host_resources",
+    "probe_nvidia_smi",
 ]

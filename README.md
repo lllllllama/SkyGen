@@ -20,16 +20,18 @@
 
 ## News
 
-- **2026-12** — 发布 **SkyGen v0.8**：新增 **多布局/多任务兼容调度层**（`LayoutUniquenessGuard` 强制 `unique_layout_ratio = 1.0`、`TaskAffinityLayoutScheduler` 跨场景亲和路由将冷重建压缩 `7.25×`、`MultiTaskGuardRegistry` 独立校准集分任务守卫）；在 **8 场景 × 64 唯一布局** 全员等进程（`N=8`）延迟扫描中同步超越 `Base`、`SpecRUA-style`、`FlashRUA-style`、**等进程 `Skydive-style (N=8)`** 与 **等槽位 `Base_MultiSlot (N=8×M=4)`**，并在 38 个独立布局上完成 **`38/38` SHA-256 逐字节一致** 与 2 种子 BC 闭环 + 盲视消融验证（`99/99` 单测通过）。
+- **2026-12** — 发布 **SkyGen v0.9**：新增 **面向 GPU 物理仿真器（Isaac Sim 等）的自适应显存装箱与零损 DAgger 运行时原语**——包括 `VramAutoscaler` + `AdaptiveWorkQueue`（基于 NVML / RAM / CPU 自动计算最优并发 Worker 数 $K^*$、逐个扩容饱和停机与 OOM 自动降级重排）、`CoalescingBatchBroker` + `PhaseStaggerPlan` + `ZeroPaddingBucketer`（多 Worker 共享策略服务短窗动态微批、壁钟相位错峰全双工与零填充精确分桶）、`DaggerComputeElider` + `ActiveTargetCohortGate` + `PrefixDriftHealer`（回放/接管期动作推理消除与 Fail-Closed 防执行护栏、同权重回放状态缓存校验、目标收尾早退伴随局与耦合求解器前缀漂移自动隔离自愈），以及 `DynamicPolicyBatcher`（`107` 项单测通过）。
+- **2026-12** — 发布 **SkyGen v0.8**：新增 **多布局/多任务兼容调度层**（`LayoutUniquenessGuard` 强制 `unique_layout_ratio = 1.0`、`TaskAffinityLayoutScheduler` 跨场景亲和路由将冷重建压缩 `7.25×`、`MultiTaskGuardRegistry` 独立校准集分任务守卫）；在 **8 场景 × 64 唯一布局** 全员等进程（`N=8`）延迟扫描中同步超越 `Base`、`SpecRUA-style`、`FlashRUA-style`、**等进程 `Skydive-style (N=8)`** 与 **等槽位 `Base_MultiSlot (N=8×M=4)`**，并在 38 个独立布局上完成 **`38/38` SHA-256 逐字节一致** 与 2 种子 BC 闭环 + 盲视消融验证。
 - **2026-12** — 发布 **SkyGen v0.7**：全双工多槽交错流水线（`FullDuplexSlotPool`、`FullDuplexController`、`RTCChunkSplicer`）、自适应多检查点守卫与单池内存态三层飞轮。
 
 ## Highlights
 
+- **自适应显存充分利用与耦合仿真器安全装箱（`VramAutoscaler` & `AdaptiveWorkQueue`）** — 针对 GPU 物理仿真器（如 Isaac Sim）与大型视觉语言策略同卡部署时静态并发导致的显存闲置或 OOM 问题，在严守单 Worker 原装 cohort 不变（零跨组物理漂移）的前提下，结合实时 NVML 显存、主机 RAM 与 CPU 核数自动计算安全并发 $K^*$，按逐 Worker 实测显存与 GPU 饱和度门禁渐进扩容，并支持 OOM 自动降级与未完成任务无缝窃取重排。
+- **相位错峰全双工 + 零填充动态微批（`CoalescingBatchBroker` & `ZeroPaddingBucketer`）** — 跨多 Worker 在不改动任何仿真帧号的前提下错峰交错仿真与 GPU 推理，消除单进程停等锯齿；短窗口（`2–5 ms`）合并并发请求并按精确序列/图像尺寸分桶（零 padding、无位置漂移），配合 `DynamicPolicyBatcher` 显著提高共享策略服务的算术强度。
+- **零质量损耗 DAgger 计算消除与自愈（`DaggerComputeElider` & `PrefixDriftHealer`）** — 在 `REPLAY / TAKEOVER` 控制态安全跳过被丢弃的动作扩散前向（保留逐局独立 RNG 推进并配 Fail-Closed 禁止执行断言）、对同权重零漂移回放前缀支持校验态高层缓存、所有活跃目标局原生收尾即提前结束伴随局，并自动检出耦合批次中的次级前缀漂移触发单目标隔离重跑。
 - **原生兼容不同布局（拒绝单布局重复采样）** — `LayoutUniquenessGuard` 对每条布局计算规范 `layout_fingerprint`，默认强制 `unique_layout_ratio = 1.0` 并输出物体空间分布度量；`TaskAffinityLayoutScheduler` 在保持 100% 独立布局的同时，将跨 8 个 BDDL 场景的冷重建次数从 `58` 次压至 `8` 次（每场景仅建 1 次）。
 - **全双工多槽交错流水线（`FullDuplexSlotPool` & `FullDuplexController`）** — 融合三时钟流式（`ContactCommitGuard` + `SmoothHotSwapOTG`）、RTC 指数软掩码拼接（`RTCChunkSplicer`）与多槽异步 RPC 交错；在 GPU 仿真快于策略推理（`50–300 ms`）时彻底消除单槽缓冲排空，实现 **零过期动作、与停等基线逐动作对齐**。
-- **独立校准集分任务守卫（`MultiTaskGuardRegistry`）** — 严格在独立校准拆分上为每个 `task_id` 自动标定多检查点进度下界（零测试集调参泄漏），保留 `20%` 全程假阴审计。
-- **逐字节无损训练数据验证** — 在 38 个独立布局（180 ms 单配置）上经 `per_demo_sha256` 审计确认全部 `38/38` 已测样本的 `(actions, proprio)` 逐字节完全一致，强制 `strip_privileged_info()` 剥离特权键与原生 `check_success()` 验真，2 种子 BC 闭环完整性检查无退化。
-- **多仿真器与耦合求解器护栏** — 统一六契约内核支持 MuJoCo 4.1、LIBERO EGL 与双臂三视角采集；`Capabilities.batch_coupled` 在耦合 GPU 求解器上自动锁定原组同步。
+- **独立校准集分任务守卫与逐字节无损审计** — `MultiTaskGuardRegistry` 严格在独立校准拆分上标定进度下界；38 个独立布局经 `per_demo_sha256` 审计确认 **`38/38` 逐字节完全一致**，强制 `strip_privileged_info()` 剥离特权键与原生 `check_success()` 验真。
 
 <a id="benchmarks"></a>
 ## Benchmarks
@@ -88,7 +90,7 @@
 git clone https://github.com/lllllllama/SkyGen.git && cd SkyGen
 python -m pip install -r requirements-sim.txt
 
-# 1. 运行全部 99 项核心单元测试（含多布局亲和调度、唯一布局守卫、全双工与自适应守卫）
+# 1. 运行全部核心单元测试（含自适应显存、DAgger 零损消除、多布局亲和调度、全双工与自适应守卫）
 python -m unittest discover -s tests -v
 
 # 2. MuJoCo 4.1 等进程 S/P/F 基准（无需 GPU）
@@ -105,6 +107,10 @@ python examples/bench_multilayout_v08.py \
 
 ```text
 skygen/
+  vram_autoscale.py     VramAutoscaler 自适应显存/RAM/CPU 并发装箱与 AdaptiveWorkQueue OOM 自降级队列
+  duplex_broker.py      PhaseStaggerPlan 壁钟错峰全双工、ZeroPaddingBucketer 零填充合批与 CoalescingBatchBroker
+  dagger_elision.py     DaggerComputeElider 回放/接管计算消除与 Fail-Closed 护栏、早退伴随局与 PrefixDriftHealer
+  policy_server.py      DynamicPolicyBatcher 与 MPPolicyClient 跨进程动态微批策略服务
   layout_scheduler.py   LayoutUniquenessGuard、TaskAffinityLayoutScheduler 与 MultiTaskGuardRegistry
   full_duplex.py        FullDuplexSlotPool 多槽交错、FullDuplexController、RTCChunkSplicer 与投机回滚
   adaptive_guard.py     CalibratedPhaseGuard 多检查点自适应守卫与 MonotoneGuardSpec 单调硬边界
@@ -118,7 +124,7 @@ skygen/
   adapters/             MuJoCo 4.1 与 LIBERO 轻量适配器
 examples/               多布局等进程扫描、多套件 S/P/F、单池飞轮与 BC 盲视消融脚本
 scripts/                科研图表（PNG/SVG）与 1× 正常流速对比视频渲染脚本
-tests/                  99 项契约、多布局调度、全双工、自适应守卫与防作弊审计单元测试
+tests/                  107 项契约、自适应显存、DAgger 消除、多布局调度、全双工与防作弊审计单测
 docs/                   完整实验报告、双臂三视角格式文档与路线图
 ```
 
@@ -127,8 +133,8 @@ docs/                   完整实验报告、双臂三视角格式文档与路�
 SkyGen 的设计参考了 [OpenAI Skydive](https://openai.com/index/meet-skydive/)、[skydive-RUA](https://github.com/Roboparty/skydive-RUA)、[OpenDCAI/Robodive](https://github.com/OpenDCAI/Robodive)、[Real-Time Chunking (RTC)](https://www.physicalintelligence.company/research/real_time_chunking) 与 [DexMimicGen](https://arxiv.org/abs/2410.24185)，公开验证基于 [MuJoCo](https://mujoco.org/) 与 [LIBERO](https://github.com/Lifelong-Robot-Learning/LIBERO)。
 
 <p align="center">
-  <img alt="Version 0.8.0" src="https://img.shields.io/badge/SkyGen-v0.8.0-0f766e?style=flat-square&labelColor=475569" height="22"/>&nbsp;
-  <img alt="Tests 99 Passed" src="https://img.shields.io/badge/Tests-99%20Passed-0f766e?style=flat-square&labelColor=475569" height="22"/>&nbsp;
+  <img alt="Version 0.9.0" src="https://img.shields.io/badge/SkyGen-v0.9.0-0f766e?style=flat-square&labelColor=475569" height="22"/>&nbsp;
+  <img alt="Tests 107 Passed" src="https://img.shields.io/badge/Tests-107%20Passed-0f766e?style=flat-square&labelColor=475569" height="22"/>&nbsp;
   <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-475569?style=flat-square&logo=python&logoColor=white&labelColor=64748b" height="22"/>&nbsp;
-  <img alt="LIBERO & MuJoCo" src="https://img.shields.io/badge/Sim-LIBERO%20%7C%20MuJoCo%204.1-475569?style=flat-square&labelColor=64748b" height="22"/>
+  <img alt="Isaac Sim | LIBERO | MuJoCo" src="https://img.shields.io/badge/Sim-Isaac%20Sim%20%7C%20LIBERO%20%7C%20MuJoCo%204.1-475569?style=flat-square&labelColor=64748b" height="22"/>
 </p>

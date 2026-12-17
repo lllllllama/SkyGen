@@ -20,16 +20,18 @@
 
 ## News
 
-- **December 2026** — Released **SkyGen v0.8**: adds **native multi-layout / multi-task diversity scheduling** (`LayoutUniquenessGuard` enforcing `unique_layout_ratio = 1.0`, `TaskAffinityLayoutScheduler` cutting cold scene rebuilds `7.25×`, and disjoint-calibrated `MultiTaskGuardRegistry`). Outperforms all five equal-process (`N=8`) baselines—including **equal-process `Skydive-style (N=8)`** and **equal-slot `Base_MultiSlot (N=8×M=4)`**—across 64 strictly unique layouts (`8` scenes) at `50–300 ms` policy latency, with **`38/38` SHA-256 bit-exact dataset parity** and 2-seed BC + blind-proprio ablation (`99/99` unit tests passing).
+- **December 2026** — Released **SkyGen v0.9**: adds **GPU-physics (Isaac Sim–class) adaptive VRAM auto-scaling and zero-loss DAgger acceleration primitives**—including `VramAutoscaler` + `AdaptiveWorkQueue` (NVML/RAM/CPU-aware optimal worker sizing $K^*$, progressive expansion saturation gate, and OOM work-stealing downgrade), `CoalescingBatchBroker` + `PhaseStaggerPlan` + `ZeroPaddingBucketer` (shared-server bounded micro-batching, zero-drift wall-clock phase staggering, and exact-shape zero-padding bucketing), `DaggerComputeElider` + `ActiveTargetCohortGate` + `PrefixDriftHealer` (replay/takeover action-head elision with fail-closed execution barrier, provenance-guarded replay state cache, active-target early cohort exit, and coupled-physics prefix-drift auto-isolation), plus `DynamicPolicyBatcher` (`107` unit tests passing).
+- **December 2026** — Released **SkyGen v0.8**: adds **native multi-layout / multi-task diversity scheduling** (`LayoutUniquenessGuard` enforcing `unique_layout_ratio = 1.0`, `TaskAffinityLayoutScheduler` cutting cold scene rebuilds `7.25×`, and disjoint-calibrated `MultiTaskGuardRegistry`). Outperforms all five equal-process (`N=8`) baselines—including **equal-process `Skydive-style (N=8)`** and **equal-slot `Base_MultiSlot (N=8×M=4)`**—across 64 strictly unique layouts (`8` scenes) at `50–300 ms` policy latency, with **`38/38` SHA-256 bit-exact dataset parity** and 2-seed BC + blind-proprio ablation.
 - **December 2026** — Released **SkyGen v0.7**: full-duplex multi-slot pipelining (`FullDuplexSlotPool`, `FullDuplexController`, `RTCChunkSplicer`), auto-calibrated phase guards, and single-pool in-memory 3-layer flywheel.
 
 ## Highlights
 
+- **Adaptive VRAM saturation with coupled-physics safety (`VramAutoscaler` & `AdaptiveWorkQueue`)** — solves GPU under-utilization (and OOM crashes) when co-locating neural policies with vectorized GPU simulators (e.g., Isaac Sim). Keeps every simulator worker's native coupled physics cohort intact (`0.0000 mm` cross-cohort isolation) while dynamically computing safe worker concurrency $K^*$ from live NVML VRAM, host RAM, and CPU budgets, halting progressive expansion upon saturation, and auto-requeuing unfinished work on OOM downgrade.
+- **Phase-staggered full-duplex & zero-padding coalescing (`CoalescingBatchBroker` & `ZeroPaddingBucketer`)** — interleaves `K` co-resident simulator workers via wall-clock phase offsets (never altering simulation frame indices), coalesces concurrent batches over a bounded `2–5 ms` window, and buckets variable-length multimodal/action requests by exact shape with zero padding overhead.
+- **Zero-loss DAgger compute elision & self-healing (`DaggerComputeElider` & `PrefixDriftHealer`)** — safely skips discarded action-chunk diffusion during `REPLAY`/`TAKEOVER` overrides (preserving per-episode RNG progression with a fail-closed execution guard), supports provenance-guarded replay high-level caching, exits companion slots early once all active targets complete natively, and isolates any secondary target exhibiting prefix drift for automatic single-target retry.
 - **Native multi-layout diversity (no single-layout duplication)** — `LayoutUniquenessGuard` fingerprints every layout (`layout_fingerprint`), enforces `unique_layout_ratio = 1.0` by default, and reports spatial pairwise object spread; `TaskAffinityLayoutScheduler` preserves 100% unique layouts while cutting cross-scene rebuilds from `58` down to `8` (1 build per BDDL scene).
 - **Full-duplex multi-slot pipelining (`FullDuplexSlotPool` & `FullDuplexController`)** — combines 3-clock streaming (`ContactCommitGuard`, `SmoothHotSwapOTG`), RTC exponential soft-mask splicing (`RTCChunkSplicer`), and `M`-slot async RPC interleaving so fast GPU simulators never drain their chunk buffer at `50–300 ms` inference latency while preserving bit-exact causal actions.
-- **Disjoint per-task guard calibration (`MultiTaskGuardRegistry`)** — calibrates per-task `CalibratedPhaseGuard` envelopes strictly on held-out calibration demos (zero test-set threshold tuning), retaining a `20%` full-horizon FN audit.
-- **Bit-exact dataset integrity check** — verified **`38/38` bit-identical `(actions, proprio)` arrays** across all 38 tested unique layouts (`180 ms` config) against Stop-and-Wait, with `strip_privileged_info()`, native `check_success()`, and transparent 2-seed BC + blind-proprio integrity check.
-- **Multi-sim & coupled-solver safety** — one six-contract kernel across MuJoCo 4.1, LIBERO EGL, and dual-arm capture; `Capabilities.batch_coupled` locks cohort execution on coupled GPU physics backends.
+- **Disjoint guard calibration & bit-exact dataset audit** — `MultiTaskGuardRegistry` calibrates envelopes strictly on held-out splits; verified **`38/38` bit-identical `(actions, proprio)` arrays** with `strip_privileged_info()`, native `check_success()`, and transparent 2-seed BC + blind-proprio integrity check.
 
 <a id="benchmarks"></a>
 ## Benchmarks
@@ -88,7 +90,7 @@
 git clone https://github.com/lllllllama/SkyGen.git && cd SkyGen
 python -m pip install -r requirements-sim.txt
 
-# 1. Run full 99-test suite (multi-layout scheduler, uniqueness guard, full-duplex, calibrated guard)
+# 1. Run full core test suite (adaptive VRAM, DAgger elision, multi-layout scheduler, full-duplex, guards)
 python -m unittest discover -s tests -v
 
 # 2. Equal-process MuJoCo 4.1 S/P/F benchmark (CPU only)
@@ -105,6 +107,10 @@ python examples/bench_multilayout_v08.py \
 
 ```text
 skygen/
+  vram_autoscale.py     VramAutoscaler NVML/RAM/CPU auto-sizing & AdaptiveWorkQueue OOM work-stealing
+  duplex_broker.py      PhaseStaggerPlan wall-clock stagger, ZeroPaddingBucketer & CoalescingBatchBroker
+  dagger_elision.py     DaggerComputeElider fail-closed elision, ActiveTargetCohortGate & PrefixDriftHealer
+  policy_server.py      DynamicPolicyBatcher & MPPolicyClient cross-process micro-batch policy server
   layout_scheduler.py   LayoutUniquenessGuard, TaskAffinityLayoutScheduler & MultiTaskGuardRegistry
   full_duplex.py        FullDuplexSlotPool interleaving, FullDuplexController, RTCChunkSplicer, speculative rollback
   adaptive_guard.py     CalibratedPhaseGuard multi-checkpoint auto-calibration & MonotoneGuardSpec
@@ -118,7 +124,7 @@ skygen/
   adapters/             thin adapters for MuJoCo 4.1 and LIBERO
 examples/               multi-layout equal-N sweep, multi-suite S/P/F, flywheel, and BC blind-ablation scripts
 scripts/                research figure (PNG/SVG) and 1x comparison video generators
-tests/                  99 contract, multi-layout, full-duplex, calibrated guard, and anti-cheat unit tests
+tests/                  107 contract, adaptive VRAM, DAgger elision, multi-layout, full-duplex & audit tests
 docs/                   full benchmark report, dual-arm schema docs, and roadmap
 ```
 
@@ -127,8 +133,8 @@ docs/                   full benchmark report, dual-arm schema docs, and roadmap
 SkyGen draws inspiration from [OpenAI Skydive](https://openai.com/index/meet-skydive/), [skydive-RUA](https://github.com/Roboparty/skydive-RUA), [OpenDCAI/Robodive](https://github.com/OpenDCAI/Robodive), [Real-Time Chunking (RTC)](https://www.physicalintelligence.company/research/real_time_chunking), and [DexMimicGen](https://arxiv.org/abs/2410.24185), with public verification built on [MuJoCo](https://mujoco.org/) and [LIBERO](https://github.com/Lifelong-Robot-Learning/LIBERO).
 
 <p align="center">
-  <img alt="Version 0.8.0" src="https://img.shields.io/badge/SkyGen-v0.8.0-0f766e?style=flat-square&labelColor=475569" height="22"/>&nbsp;
-  <img alt="Tests 99 Passed" src="https://img.shields.io/badge/Tests-99%20Passed-0f766e?style=flat-square&labelColor=475569" height="22"/>&nbsp;
+  <img alt="Version 0.9.0" src="https://img.shields.io/badge/SkyGen-v0.9.0-0f766e?style=flat-square&labelColor=475569" height="22"/>&nbsp;
+  <img alt="Tests 107 Passed" src="https://img.shields.io/badge/Tests-107%20Passed-0f766e?style=flat-square&labelColor=475569" height="22"/>&nbsp;
   <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-475569?style=flat-square&logo=python&logoColor=white&labelColor=64748b" height="22"/>&nbsp;
-  <img alt="LIBERO & MuJoCo" src="https://img.shields.io/badge/Sim-LIBERO%20%7C%20MuJoCo%204.1-475569?style=flat-square&labelColor=64748b" height="22"/>
+  <img alt="Isaac Sim | LIBERO | MuJoCo" src="https://img.shields.io/badge/Sim-Isaac%20Sim%20%7C%20LIBERO%20%7C%20MuJoCo%204.1-475569?style=flat-square&labelColor=64748b" height="22"/>
 </p>
