@@ -1,6 +1,6 @@
-# SkyGen v0.8 Multi-Layout Benchmark & Verification Report
+# SkyGen v0.9 Multi-Layout Benchmark & Verification Report
 
-> Every figure, table, and the 1× real-time video below is generated directly from real simulator runs (MuJoCo 4.1 & LIBERO EGL) with `100%` unique spatial layouts (`unique_layout_ratio == 1.0`), disjoint guard calibration, native `env.check_success()` gating, and `38/38` SHA-256 bit-exact dataset verification.
+> Every figure, table, and the HD comparison video below is generated directly from real simulator runs (MuJoCo 4.1 & LIBERO EGL) with `100%` unique spatial layouts (`unique_layout_ratio == 1.0`), disjoint guard calibration, native `env.check_success()` gating, and `38/38` SHA-256 bit-exact dataset verification. For **sim-bound / low-latency (`0–20 ms`)** policies, default to `M=1` resident pools + `TaskAffinityLayoutScheduler`; enable `M > 1` full-duplex pipelining in the **inference-bound (`50–300 ms`)** regime.
 
 ---
 
@@ -8,7 +8,7 @@
 
 ![SkyGen v0.8 1x Real-Time Comparison Preview](../media/benchmarks/skygen_racing_preview.gif)
 
-- **Full 1080p Video (2.71 MB)**: [skygen_racing_demo_1080p.mp4](../media/benchmarks/skygen_racing_demo_1080p.mp4)
+- **Full 1080p 30fps HD Video (2.92 MB)**: [skygen_racing_demo_1080p.mp4](../media/benchmarks/skygen_racing_demo_1080p.mp4)
 - **Workload**: `8` distinct LIBERO-Spatial BDDL scenes × `8` strictly unique held-out layouts each = **`64` strictly unique layouts** (`mean pairwise obj dist = 2.81 cm`, `0` duplicate layouts, calibration strictly disjoint on `demo_0..9`), all arms running **equal `N=8` processes** on 1 GPU at `180 ms` policy inference latency (replan every 8 ticks):
   - **Baseline Stop-and-Wait (`N=8`)**: `58` cold scene rebuilds + synchronous stalls → `48.30 s` (`4,770 eps/hr`).
   - **Base Multi-Slot (`N=8×M=4`, Shuffled)**: `58` cold scene rebuilds, no guard or async HDF5 → `45.47 s` (`5,067 eps/hr`).
@@ -73,7 +73,7 @@ Collected `1` demonstration per **strictly unique spatial layout** (`38` qualifi
 ## 4. Reproduction Commands
 
 ```bash
-# 99 unit tests (including multi-layout uniqueness, affinity scheduling & full-duplex tests)
+# 109 core unit tests (VRAM autoscale, DAgger elision/window stopper, timeout broker, layout scheduler, full-duplex & guards)
 python -m unittest discover -s tests -v
 
 # Multi-layout equal-N=8 latency sweep (8 scenes x 64 unique layouts) + 2-seed BC blind ablation (1 GPU)

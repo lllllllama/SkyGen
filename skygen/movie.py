@@ -60,10 +60,22 @@ class Board:
         def pill(x, y, w, h, fill, radius=12):
             d.rounded_rectangle([x, y, x+w, y+h], radius, fill)
 
-        # Paired chevrons, drawn here so the clip needs no external artwork.
-        for x, y, color in [(37, 52, BLUE), (47, 42, MINT)]:
-            d.line([(x, y+6), (x+16, y-9), (x+32, y+6)], color, width=7, joint="curve")
-        label(94, 45, "SkyGen", 39, WHITE, True)
+        # L1 parallel-chevron + verified node mark, 4x supersampled so the clip needs no external artwork.
+        mark = Image.new("RGB", (192, 192), BG)
+        md = ImageDraw.Draw(mark)
+        for pts, col in [
+            ([(24, 134), (96, 62), (168, 134)], "#475569"),
+            ([(24, 92), (96, 20), (168, 92)], WHITE),
+        ]:
+            md.line(pts, col, width=22, joint="curve")
+            for px, py in pts:
+                md.ellipse([px - 11, py - 11, px + 11, py + 11], fill=col)
+        md.ellipse([75, 134, 117, 176], fill=MINT)
+        im.paste(mark.resize((48, 48), Image.Resampling.LANCZOS), (36, 21))
+        wf = font(39, True)
+        d.text((94, 45), "Sky", fill="#8fa3bf", font=wf, anchor="lm")
+        sky_w = int(round(d.textlength("Sky", font=wf)))
+        d.text((94 + sky_w, 45), "Gen", fill=WHITE, font=wf, anchor="lm")
         label(260, 49, "Skydive-inspired  /  Robot data generation", 23, MUTED)
         label(1404, 45, "STACK BLOCKS     /     MuJoCo    +    CPU", 20, WHITE, True, "rm")
 
