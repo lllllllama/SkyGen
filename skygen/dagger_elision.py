@@ -184,6 +184,70 @@ class ActiveTargetCohortGate:
         return False
 
 
+class VerificationWindowStopper:
+    """Stops a coupled cohort as soon as every active target clears its post-intervention window.
+
+    In segment-level DAgger data generation, full episodes often continue for hundreds of steps
+    after the corrective takeover and its physical stability verification window have both
+    completed (e.g., when a partial policy fails later subtasks and stalls until `step_lim`).
+    Stopping the cohort once every active target slot has either finished natively, aborted, or
+    recorded `max(release_step + post_release_frames, handback_step + post_handback_frames) +
+    safety_margin` frames preserves 100% of frames inside the training and verification window
+    while eliminating wasted tail simulation steps.
+    """
+
+    def __init__(
+        self,
+        active_target_slots: Iterable[int],
+        *,
+        post_release_frames: int = 150,
+        post_handback_frames: int = 165,
+        safety_margin: int = 2,
+        enabled: bool = True,
+    ) -> None:
+        self.active_target_slots: frozenset[int] = frozenset(int(i) for i in active_target_slots)
+        self.post_release_frames = max(0, int(post_release_frames))
+        self.post_handback_frames = max(0, int(post_handback_frames))
+        self.safety_margin = max(0, int(safety_margin))
+        self.enabled = bool(enabled)
+        self._stop_step_by_slot: dict[int, int] = {}
+        self._aborted_slots: set[int] = set()
+        self.triggered_step: int | None = None
+
+    def mark_handback(
+        self,
+        slot: int,
+        *,
+        handback_step: int,
+        release_step: int | None = None,
+    ) -> int:
+        """Register intervention handback for `slot` and return its exact required stop step."""
+        s = int(slot)
+        hb = int(handback_step)
+        rel = int(release_step) if release_step is not None else hb
+        need = max(rel + self.post_release_frames, hb + self.post_handback_frames) + self.safety_margin
+        self._stop_step_by_slot[s] = need
+        return need
+
+    def mark_aborted(self, slot: int) -> None:
+        self._aborted_slots.add(int(slot))
+
+    def should_stop(self, running_slots: Iterable[int], current_step: int) -> bool:
+        if not self.enabled or not self.active_target_slots:
+            return False
+        running_set = {int(i) for i in running_slots}
+        step = int(current_step)
+        for slot in self.active_target_slots:
+            if slot not in running_set or slot in self._aborted_slots:
+                continue
+            need = self._stop_step_by_slot.get(slot)
+            if need is None or step < need:
+                return False
+        if self.triggered_step is None:
+            self.triggered_step = step
+        return True
+
+
 class PrefixDriftHealer:
     """Detects secondary-target prefix drift in multi-target cohorts & emits isolated retries."""
 

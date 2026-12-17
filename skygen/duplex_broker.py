@@ -133,13 +133,16 @@ class CoalescingBatchBroker:
         *,
         max_wait_ms: float = 3.0,
         max_batch_items: int = 40,
+        timeout_s: float = 300.0,
     ) -> None:
         self._infer_flat_fn = infer_flat_fn
         self.max_wait_ms = max(0.0, float(max_wait_ms))
         self.max_batch_items = max(1, int(max_batch_items))
+        self.timeout_s = max(1.0, float(timeout_s))
         self._exec_lock = threading.Lock()
         self._q: "queue.Queue[tuple[list[Any], threading.Event, list[Any], float] | None]" = queue.Queue()
         self._stop = threading.Event()
+        self._fatal_exc: BaseException | None = None
         self.metrics = BrokerMetrics()
         self._thread: threading.Thread | None = None
         if self.max_wait_ms > 0.0:
@@ -159,10 +162,21 @@ class CoalescingBatchBroker:
                 self.metrics.max_batch_items = max(self.metrics.max_batch_items, len(payload))
                 return out
 
+        if self._fatal_exc is not None:
+            raise RuntimeError("duplex broker worker previously terminated with fatal error") from self._fatal_exc
+        if not self._thread.is_alive():
+            raise RuntimeError("duplex broker worker thread is not alive")
         ev = threading.Event()
         box: list[Any] = []
         self._q.put((payload, ev, box, time.monotonic()))
-        ev.wait()
+        deadline = time.monotonic() + self.timeout_s
+        while not ev.wait(timeout=min(1.0, max(0.05, deadline - time.monotonic()))):
+            if self._fatal_exc is not None:
+                raise RuntimeError("duplex broker worker failed while waiting") from self._fatal_exc
+            if not self._thread.is_alive() and not ev.is_set():
+                raise RuntimeError("duplex broker worker thread died while waiting")
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"CoalescingBatchBroker.submit_batch timed out after {self.timeout_s:.1f}s")
         status, value = box[0]
         if status == "err":
             raise value
@@ -206,39 +220,56 @@ class CoalescingBatchBroker:
             total += len(nxt[0])
         return group
 
-    def _serve_loop(self) -> None:
-        while not self._stop.is_set():
-            group = self._collect()
-            if group is None:
-                break
-            t_exec = time.monotonic()
-            flat: list[Any] = []
-            spans: list[tuple[int, int]] = []
-            wait_ms = 0.0
-            for payload, _, _, t_sub in group:
-                start = len(flat)
-                flat.extend(payload)
-                spans.append((start, len(flat)))
-                wait_ms += (t_exec - t_sub) * 1000.0
+    def _drain_with_error(self, exc: BaseException) -> None:
+        while True:
             try:
-                with self._exec_lock:
-                    outputs = list(self._infer_flat_fn(flat))
-                if len(outputs) != len(flat):
-                    raise RuntimeError(f"infer_flat_fn returned {len(outputs)} items for {len(flat)} inputs")
-                self.metrics.submitted_calls += len(group)
-                self.metrics.executed_batches += 1
-                if len(group) > 1:
-                    self.metrics.coalesced_calls += len(group)
-                self.metrics.total_items += len(flat)
-                self.metrics.max_batch_items = max(self.metrics.max_batch_items, len(flat))
-                self.metrics.total_queue_wait_ms += wait_ms
-                for (_, ev, box, _), (s, e) in zip(group, spans):
-                    box.append(("ok", outputs[s:e]))
-                    ev.set()
-            except BaseException as exc:
-                for _, ev, box, _ in group:
-                    box.append(("err", exc))
-                    ev.set()
+                nxt = self._q.get_nowait()
+            except queue.Empty:
+                break
+            if nxt is None:
+                continue
+            _, ev, box, _ = nxt
+            if not box:
+                box.append(("err", exc))
+                ev.set()
+
+    def _serve_loop(self) -> None:
+        try:
+            while not self._stop.is_set():
+                group = self._collect()
+                if group is None:
+                    break
+                t_exec = time.monotonic()
+                flat: list[Any] = []
+                spans: list[tuple[int, int]] = []
+                wait_ms = 0.0
+                for payload, _, _, t_sub in group:
+                    start = len(flat)
+                    flat.extend(payload)
+                    spans.append((start, len(flat)))
+                    wait_ms += (t_exec - t_sub) * 1000.0
+                try:
+                    with self._exec_lock:
+                        outputs = list(self._infer_flat_fn(flat))
+                    if len(outputs) != len(flat):
+                        raise RuntimeError(f"infer_flat_fn returned {len(outputs)} items for {len(flat)} inputs")
+                    self.metrics.submitted_calls += len(group)
+                    self.metrics.executed_batches += 1
+                    if len(group) > 1:
+                        self.metrics.coalesced_calls += len(group)
+                    self.metrics.total_items += len(flat)
+                    self.metrics.max_batch_items = max(self.metrics.max_batch_items, len(flat))
+                    self.metrics.total_queue_wait_ms += wait_ms
+                    for (_, ev, box, _), (s, e) in zip(group, spans):
+                        box.append(("ok", outputs[s:e]))
+                        ev.set()
+                except BaseException as exc:
+                    for _, ev, box, _ in group:
+                        box.append(("err", exc))
+                        ev.set()
+        except BaseException as fatal:
+            self._fatal_exc = fatal
+            self._drain_with_error(fatal)
 
     def close(self) -> None:
         self._stop.set()

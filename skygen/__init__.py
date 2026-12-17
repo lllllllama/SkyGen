@@ -12,6 +12,7 @@ from skygen.dagger_elision import (
     ElisionMetrics,
     PrefixDriftHealer,
     ReplayStateCache,
+    VerificationWindowStopper,
 )
 from skygen.duplex_broker import (
     BrokerMetrics,
@@ -70,6 +71,7 @@ __all__ = [
     "ElisionMetrics",
     "PrefixDriftHealer",
     "ReplayStateCache",
+    "VerificationWindowStopper",
     "BrokerMetrics",
     "CoalescingBatchBroker",
     "PhaseStaggerPlan",

@@ -12,6 +12,7 @@ from skygen.dagger_elision import (
     ElisionConfig,
     PrefixDriftHealer,
     ReplayStateCache,
+    VerificationWindowStopper,
 )
 from skygen.duplex_broker import CoalescingBatchBroker, PhaseStaggerPlan, ZeroPaddingBucketer
 from skygen.vram_autoscale import (
@@ -219,6 +220,37 @@ class TestDaggerElision(unittest.TestCase):
         self.assertEqual(len(retries), 1)
         self.assertEqual(retries[0]["layout_id"], 105)
         self.assertEqual(retries[0]["retry_mode"], "isolated_single_target_cohort")
+
+    def test_verification_window_stopper_cuts_post_settle_tail(self) -> None:
+        stopper = VerificationWindowStopper(
+            active_target_slots=[2, 5],
+            post_release_frames=150,
+            post_handback_frames=165,
+            safety_margin=2,
+            enabled=True,
+        )
+        self.assertFalse(stopper.should_stop(running_slots=[0, 1, 2, 5], current_step=200))
+        self.assertEqual(stopper.mark_handback(2, handback_step=180, release_step=160), 347)
+        self.assertFalse(stopper.should_stop(running_slots=[0, 1, 2, 5], current_step=350))
+        self.assertEqual(stopper.mark_handback(5, handback_step=200, release_step=190), 367)
+        self.assertFalse(stopper.should_stop(running_slots=[0, 1, 2, 5], current_step=366))
+        self.assertTrue(stopper.should_stop(running_slots=[0, 1, 2, 5], current_step=367))
+        self.assertEqual(stopper.triggered_step, 367)
+
+    def test_broker_timeout_prevents_hang(self) -> None:
+        import time as _t
+
+        def slow_infer(items):
+            _t.sleep(0.35)
+            return items
+
+        broker = CoalescingBatchBroker(slow_infer, max_wait_ms=2.0, max_batch_items=8, timeout_s=1.0)
+        broker.timeout_s = 0.05
+        try:
+            with self.assertRaises(TimeoutError):
+                broker.submit_batch([{"x": 1}])
+        finally:
+            broker.close()
 
 
 if __name__ == "__main__":
